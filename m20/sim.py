@@ -1,0 +1,519 @@
+"""Fake KY UFO drone: both transports, simulated flight, rendered video.
+
+    python -m m20.sim --transport classic --variant tc
+
+PROTOCOL behaviour follows REFERENCE.md. Everything in `Policy` and
+`FlightModel` is INVENTED: we do not know how a real M20 reacts.
+"""
+import argparse
+import asyncio
+import io
+import math
+import random
+import struct
+import time
+from dataclasses import dataclass, field
+
+from PIL import Image, ImageDraw
+
+from . import protocol as P
+
+W, H = 640, 360
+
+
+@dataclass
+class Policy:
+    """Simulated assumptions, not facts about the M20."""
+    link_loss: str = "land"         # hover | land | cut
+    link_timeout: float = 1.0
+    gl_one_key: str = "toggle"      # toggle | takeoff-only
+    alt_hold: bool = True           # TC only; GL sends its own bit
+    max_speed: float = 3.0          # m/s at full stick
+    climb_speed: float = 1.0
+    yaw_rate: float = 90.0          # deg/s
+
+
+class FlightModel:
+    """Very simple quadcopter. x is east, y is north, z is up, in metres."""
+
+    def __init__(self, policy=None):
+        self.policy = policy or Policy()
+        self.x = self.y = self.z = self.vx = self.vy = self.vz = self.yaw = 0.0
+        self.mode = "ground"        # ground | takeoff | flying | landing | falling
+        self.controls, self.variant = P.Controls(), None
+        self.last_command = None    # time of the last flight frame
+        self.events = []
+
+    def event(self, text):
+        self.events.append(text)
+        print(f"[drone] {text}", flush=True)
+
+    def command(self, variant, c, now):
+        old, self.controls, self.variant, self.last_command = self.controls, c, variant, now
+        rose = lambda n: getattr(c, n) and not getattr(old, n)
+        if rose("stop"):
+            self._set("falling" if self.z > 0 else "ground", "emergency stop")
+        elif rose("takeoff") or rose("land"):
+            up, down = c.takeoff, c.land
+            if up and down:         # GL: one shared bit
+                up = self.mode in ("ground", "landing") or self.policy.gl_one_key == "takeoff-only"
+                down = not up
+            if up and self.mode in ("ground", "landing"):
+                self._set("takeoff", "take off")
+            elif down and self.mode in ("takeoff", "flying"):
+                self._set("landing", "land")
+        if rose("flip") and self.mode == "flying":
+            self.event("flip")
+        if rose("calibrate"):
+            self.event("gyro calibration")
+
+    def link_lost(self, why):
+        if self.last_command is None:
+            return
+        self.last_command, self.controls = None, P.Controls(alt_hold=self.controls.alt_hold)
+        self.event(f"{why}: policy '{self.policy.link_loss}'")
+        if self.mode in ("takeoff", "flying"):
+            if self.policy.link_loss == "land":
+                self._set("landing", "auto land")
+            elif self.policy.link_loss == "cut":
+                self._set("falling", "motors cut")
+
+    def _set(self, mode, why):
+        if mode != self.mode:
+            self.event(f"{why} ({self.mode} -> {mode})")
+            self.mode = mode
+
+    def step(self, dt, now):
+        p, c = self.policy, self.controls
+        if self.last_command is not None and now - self.last_command > p.link_timeout:
+            self.link_lost("control link lost")
+            c = self.controls
+        hold = c.alt_hold if self.variant == P.GL else p.alt_hold
+        ax = lambda v: max(-1.0, (v - P.CENTER) / 127)
+        if self.mode == "ground":
+            self.vx = self.vy = self.vz = 0.0
+            if self.last_command and not hold and c.throttle > 140:
+                self._set("flying", "manual throttle")
+            return
+        if self.mode in ("flying", "takeoff"):
+            self.yaw = (self.yaw + ax(c.yaw) * p.yaw_rate * dt) % 360
+            r = math.radians(self.yaw)
+            fwd, right = ax(c.pitch) * p.max_speed, ax(c.roll) * p.max_speed
+            tx, ty = fwd * math.sin(r) + right * math.cos(r), fwd * math.cos(r) - right * math.sin(r)
+        else:
+            tx = ty = 0.0
+        k = min(1.0, dt * 2.5)
+        self.vx += (tx - self.vx) * k
+        self.vy += (ty - self.vy) * k
+        if self.mode == "falling":
+            self.vz -= 9.81 * dt
+        elif self.mode == "takeoff":
+            self.vz = 0.8
+            if self.z >= 1.2:
+                self._set("flying", "hovering")
+        elif self.mode == "landing":
+            self.vz = -0.5
+        elif hold:
+            self.vz += (ax(c.throttle) * p.climb_speed - self.vz) * k
+        else:                       # manual: 128 is roughly hover thrust
+            self.vz += ((c.throttle / 128 - 1) * 9.81 - self.vz) * dt
+        self.x, self.y, self.z = self.x + self.vx * dt, self.y + self.vy * dt, self.z + self.vz * dt
+        if self.z <= 0:
+            hard = self.vz < -2.5
+            self.z = 0.0
+            if self.mode in ("landing", "falling") or hard or not hold:
+                self._set("ground", "CRASHED" if hard else "landed")
+
+
+POSTS = [(0, 8, "red"), (6, 12, "blue"), (-6, 12, "yellow"), (10, 0, "magenta"),
+         (-10, 0, "cyan"), (0, -10, "orange")]
+
+
+def render(m, number, hud=True):
+    """Forward camera tilted 10 degrees down, above a 1 m grid with coloured posts."""
+    img = Image.new("RGB", (W, H), (120, 170, 220))
+    d = ImageDraw.Draw(img)
+    yaw, tilt, foc, eye = math.radians(m.yaw), math.radians(10), 400.0, m.z + 0.1
+    sy, cy, st, ct = math.sin(yaw), math.cos(yaw), math.sin(tilt), math.cos(tilt)
+
+    def cam(x, y, z):
+        dx, dy, dz = x - m.x, y - m.y, z - eye
+        right, fwd = dx * cy - dy * sy, dx * sy + dy * cy
+        return right, fwd * st + dz * ct, fwd * ct - dz * st     # right, up, depth
+
+    def line(a, b, colour, width=1):
+        a, b, near = cam(*a), cam(*b), 0.1
+        if a[2] < near and b[2] < near:
+            return
+        if a[2] < near or b[2] < near:
+            t = (near - a[2]) / (b[2] - a[2])
+            mid = tuple(p + (q - p) * t for p, q in zip(a, b))
+            a, b = (mid, b) if a[2] < near else (a, mid)
+        depth = max(near, (a[2] + b[2]) / 2)
+        d.line([(W / 2 + foc * p[0] / p[2], H / 2 - foc * p[1] / p[2]) for p in (a, b)],
+               fill=colour, width=max(1, round(width * foc / depth)) if width != 1 else 1)
+
+    d.rectangle([0, H / 2 - foc * math.tan(tilt), W, H], fill=(70, 120, 70))
+    gx, gy = round(m.x), round(m.y)
+    for i in range(-15, 16):
+        line((gx + i, gy - 15, 0), (gx + i, gy + 15, 0), (100, 150, 100))
+        line((gx - 15, gy + i, 0), (gx + 15, gy + i, 0), (100, 150, 100))
+    far_first = sorted(POSTS, key=lambda q: -math.hypot(q[0] - m.x, q[1] - m.y))
+    for px, py, colour in far_first:
+        line((px, py, 0), (px, py, 2), colour, 0.3)
+    if hud:
+        c = m.controls
+        on = [n for n in ("takeoff", "land", "stop", "flip", "headless", "light", "calibrate")
+              if getattr(c, n)]
+        d.text((8, 6), f"SIM #{number} {m.mode}  z={m.z:.1f} x={m.x:.1f} y={m.y:.1f} yaw={m.yaw:.0f}"
+               f"\nR{c.roll} P{c.pitch} T{c.throttle} Y{c.yaw} {' '.join(on)}", fill="white")
+    return img
+
+
+@dataclass
+class Config:
+    transport: str = "classic"
+    variant: str = P.TC
+    host: str = "127.0.0.1"
+    control_port: int = 7099
+    rtsp_port: int = 7070
+    native_port: int = 8800
+    model_id: int = None
+    fps: float = 20
+    quality: int = 50
+    loss: float = 0.0       # chance of dropping each outgoing video packet
+    reorder: float = 0.0    # chance of delaying each outgoing video packet
+    seed: int = None
+    hud: bool = True
+    policy: Policy = field(default_factory=Policy)
+
+    def __post_init__(self):
+        if self.model_id is None:
+            self.model_id = 20 if self.variant == P.TC else 93
+
+
+class _Udp(asyncio.DatagramProtocol):
+    def __init__(self, handler):
+        self.handler = handler
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def datagram_received(self, data, addr):
+        self.handler(data, addr)
+
+    def error_received(self, exc):
+        pass
+
+
+class FakeDrone:
+    def __init__(self, config=None):
+        self.cfg = config or Config()
+        self.model = FlightModel(self.cfg.policy)
+        self.rng = random.Random(self.cfg.seed)
+        self.frames, self.rejected, self.log = 0, 0, []
+        self.ready = asyncio.Event()
+        self.viewers, self.session = set(), None
+
+    async def run(self):
+        loop, c = asyncio.get_running_loop(), self.cfg
+        self.loop, server, udp = loop, None, None
+        try:
+            if c.transport == "classic":
+                udp, _ = await loop.create_datagram_endpoint(
+                    lambda: _Udp(self._control), local_addr=(c.host, c.control_port))
+                c.control_port = udp.get_extra_info("sockname")[1]
+                server = await asyncio.start_server(self._rtsp, c.host, c.rtsp_port)
+                c.rtsp_port = server.sockets[0].getsockname()[1]
+            else:
+                udp, _ = await loop.create_datagram_endpoint(
+                    lambda: _Udp(self._native), local_addr=(c.host, c.native_port))
+                c.native_port = udp.get_extra_info("sockname")[1]
+            self.udp = udp
+            self.ready.set()
+            tick = last = time.monotonic()
+            while True:
+                now = time.monotonic()
+                self.model.step(min(0.1, now - last), now)
+                last = now
+                self._video(now)
+                tick = max(tick + 1 / c.fps, now)
+                await asyncio.sleep(tick - time.monotonic())
+        finally:
+            if udp:
+                udp.close()
+            if server:
+                server.close()
+            for v in list(self.viewers):
+                v.close()
+
+    def _flight(self, frame):
+        try:
+            variant, controls = P.decode_flight(frame)
+            if variant != self.cfg.variant:
+                raise ValueError(f"{variant} frame sent to a {self.cfg.variant} drone")
+        except ValueError as e:
+            self.rejected += 1
+            if self.rejected == 1:
+                self.model.event(f"ignored: {e}")
+            return
+        self.log.append(frame)
+        del self.log[:-2000]
+        self.model.command(variant, controls, time.monotonic())
+
+    def _lossy(self, send):
+        if self.rng.random() < self.cfg.loss:
+            return
+        if self.rng.random() < self.cfg.reorder:
+            self.loop.call_later(self.rng.uniform(0.002, 0.015), send)
+        else:
+            send()
+
+    def _video(self, now):
+        if self.cfg.transport == "native":
+            if self.session:
+                self.session.tick(now)
+        elif self.viewers:
+            self.frames += 1
+            buf = io.BytesIO()
+            render(self.model, self.frames, self.cfg.hud).save(
+                buf, "JPEG", quality=self.cfg.quality, subsampling=2)
+            for v in list(self.viewers):
+                v.send(buf.getvalue(), now)
+
+    # -- classic --
+    def _control(self, data, addr):
+        if data == P.HEARTBEAT:
+            # Assumption: the real drone's reply timing is unknown.
+            self.udp.sendto(bytes([self.cfg.model_id, 0, 1]), addr)
+        elif data == P.LEAVE_FLIGHT:
+            self.model.link_lost("left flight mode")
+        elif data[:1] == b"\x03":
+            self._flight(data[1:])
+        elif data[:1] in (b"\x06", b"\x09") and len(data) == 2:
+            self.model.event(f"camera/screen command {data.hex(' ')}")
+        else:
+            self.rejected += 1
+
+    async def _rtsp(self, reader, writer):
+        viewer = None
+        reply = lambda cseq, extra="", body="", code="200 OK": writer.write(
+            f"RTSP/1.0 {code}\r\nCSeq: {cseq}\r\n{extra}"
+            f"{f'Content-Length: {len(body)}{chr(13)}{chr(10)}' if body else ''}\r\n{body}".encode())
+        try:
+            while first := await reader.read(1):
+                if first == b"$":       # interleaved RTCP from the client
+                    _, n = struct.unpack(">BH", await reader.readexactly(3))
+                    await reader.readexactly(n)
+                    continue
+                head = (first + await reader.readuntil(b"\r\n\r\n")).decode("latin1")
+                request, *rest = head.split("\r\n")
+                method, url, _ = request.split(" ", 2)
+                hdr = {k.strip().lower(): v.strip()
+                       for k, _, v in (line.partition(":") for line in rest) if v}
+                if n := int(hdr.get("content-length", 0)):
+                    await reader.readexactly(n)
+                cseq = hdr.get("cseq", "0")
+                if method == "OPTIONS":
+                    reply(cseq, "Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n")
+                elif "/webcam" not in url and method != "TEARDOWN":
+                    reply(cseq, code="404 Not Found")
+                elif method == "DESCRIBE":
+                    reply(cseq, f"Content-Base: {url}/\r\nContent-Type: application/sdp\r\n",
+                          f"v=0\r\no=- 1 1 IN IP4 {self.cfg.host}\r\ns=webcam\r\nt=0 0\r\n"
+                          "c=IN IP4 0.0.0.0\r\nm=video 0 RTP/AVP 26\r\n"
+                          "a=rtpmap:26 JPEG/90000\r\na=control:track0\r\n")
+                elif method == "SETUP":
+                    want = hdr.get("transport", "").split(",")[0]
+                    if viewer:
+                        viewer.close()
+                    viewer = _Viewer(self, writer, want)
+                    reply(cseq, f"Transport: {viewer.transport}\r\nSession: 1;timeout=60\r\n")
+                elif method == "PLAY" and viewer:
+                    reply(cseq, "Session: 1\r\nRange: npt=0.000-\r\n")
+                    self.viewers.add(viewer)
+                    self.model.event("video viewer connected")
+                elif method == "TEARDOWN":
+                    reply(cseq, "Session: 1\r\n")
+                    break
+                elif method == "GET_PARAMETER":
+                    reply(cseq, "Session: 1\r\n")
+                else:
+                    reply(cseq, code="455 Method Not Valid in This State")
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError, ValueError):
+            pass
+        finally:
+            if viewer:
+                viewer.close()
+            writer.close()
+
+    # -- native --
+    def _native(self, data, addr):
+        s = self.session
+        if data == P.NATIVE_START:
+            if s and s.addr == addr and not s.acked:
+                s.resend_all()      # duplicate start: our first fragments were lost
+            else:
+                self.session = _NativeSession(self, addr)
+                self.model.event(f"native session from port {addr[1]}")
+        elif s and s.addr == addr and data[:2] == b"\xef\x02":
+            try:
+                s.on_ack(P.parse_ack(self.cfg.variant, data), time.monotonic())
+            except (ValueError, struct.error) as e:
+                self.rejected += 1
+                if self.rejected == 1:
+                    self.model.event(f"ignored: {e}")
+
+
+class _Viewer:
+    """One RTSP client. Sends RTP/JPEG (RFC 2435 type 1, 4:2:0)."""
+
+    def __init__(self, drone, writer, transport):
+        self.drone, self.writer, self.seq, self.udp, self.transport = drone, writer, 0, None, transport
+        self.channel = None
+        fields = dict(f.split("=", 1) for f in transport.split(";") if "=" in f)
+        if "TCP" in transport:
+            self.channel = int(fields.get("interleaved", "0-1").split("-")[0])
+        else:
+            import socket
+            self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.udp.setblocking(False)
+            self.udp.bind((drone.cfg.host, 0))
+            self.dest = (writer.get_extra_info("peername")[0],
+                         int(fields["client_port"].split("-")[0]))
+            port = self.udp.getsockname()[1]
+            self.transport += f";server_port={port}-{port + 1}"
+
+    def send(self, jpeg, now):
+        body = P._split_jpeg(jpeg)[1] + b"\xff\xd9"
+        ts = int(now * 90000) & 0xFFFFFFFF
+        for at in range(0, len(body), 1400):
+            last = at + 1400 >= len(body)
+            pkt = struct.pack(">BBHII", 0x80, 26 | last << 7, self.seq, ts, 0x4D3230)
+            pkt += struct.pack(">IBBBB", at, 1, self.drone.cfg.quality, W // 8, H // 8)
+            self.seq = self.seq + 1 & 0xFFFF
+            self._out(pkt + body[at:at + 1400])
+
+    def _out(self, pkt):
+        if self.udp:
+            def send():
+                try:
+                    self.udp.sendto(pkt, self.dest)
+                except OSError:
+                    pass        # viewer went away, or the buffer is full
+            self.drone._lossy(send)
+        elif self.writer.transport.get_write_buffer_size() < 1 << 20:
+            self.writer.write(struct.pack(">BBH", 0x24, self.channel, len(pkt)) + pkt)
+
+    def close(self):
+        self.drone.viewers.discard(self)
+        if self.udp:
+            self.udp.close()
+
+
+class _NativeSession:
+    def __init__(self, drone, addr):
+        self.drone, self.addr = drone, addr
+        self.window = {}        # seq -> [fragments, last send time]
+        self.next_seq, self.acked, self.cmd_seq = 1, False, 0
+        self.id_known, self.id_time, self.status_seq = False, 0.0, 0
+
+    @property
+    def ref(self):
+        return min(self.window, default=self.next_seq) - 1
+
+    def tick(self, now):
+        # Never have more than 4 frames open, and never skip a sequence number.
+        if self.next_seq <= self.ref + 4:
+            d, q = self.drone, self.drone.cfg.quality
+            d.frames += 1
+            body = P.native_body(render(d.model, d.frames, d.cfg.hud), q)
+            count = -(-len(body) // P.FRAG)
+            status = b"\1\1" if d.cfg.variant == P.GL else b"\0\0"
+            make = lambda i: P.Fragment(self.next_seq, 0, i, count, len(body), W, H, q, status,
+                                        body[i * P.FRAG:(i + 1) * P.FRAG])
+            self.window[self.next_seq] = [[make(i) for i in range(count)], now]
+            self._send(self.next_seq, range(count))
+            self.next_seq += 1
+        for seq, (frags, sent) in list(self.window.items()):
+            if self.acked and now - sent > 0.25:
+                self._resend(seq, range(len(frags)), now, 0.25)
+        if self.acked and not self.id_known and now - self.id_time > 1:
+            self.id_time, self.status_seq = now, self.status_seq + 1
+            mid = self.drone.cfg.model_id
+            self._out(P.build_status(self.status_seq,
+                                     bytes([mid] if self.drone.cfg.variant == P.TC else [0, mid])))
+
+    def _out(self, data):
+        self.drone._lossy(lambda: self.drone.udp.sendto(data, self.addr))
+
+    def _send(self, seq, indexes):
+        from dataclasses import replace
+        for i in indexes:
+            self._out(P.build_fragment(replace(self.window[seq][0][i], ref=self.ref)))
+
+    def _resend(self, seq, indexes, now, gap):
+        if seq in self.window and now - self.window[seq][1] >= gap:
+            self.window[seq][1] = now
+            self._send(seq, indexes)
+
+    def resend_all(self):
+        for seq in list(self.window):
+            self._resend(seq, range(len(self.window[seq][0])), time.monotonic(), 0.05)
+
+    def on_ack(self, ack, now):
+        self.acked = True
+        for e in ack.entries:
+            if e.seq not in self.window:
+                continue
+            n = len(self.window[e.seq][0])
+            if e.state in (P.COMPLETE, P.SKIPPED):
+                del self.window[e.seq]
+            elif e.state == P.PARTIAL:
+                bits = int.from_bytes(e.bitmap, "little")
+                self._resend(e.seq, [i for i in range(n) if not bits >> i & 1], now, 0.03)
+            else:
+                self._resend(e.seq, range(n), now, 0.03)
+        m = self.drone.model
+        if ack.cmd_seq and ack.cmd_seq != self.cmd_seq:     # each command repeats in every ACK
+            self.cmd_seq = ack.cmd_seq
+            if ack.cmd == P.NATIVE_GOT_ID:
+                self.id_known = True
+            elif ack.cmd == P.NATIVE_LEAVE_FLIGHT:
+                m.link_lost("left flight mode")
+            elif ack.cmd != P.NATIVE_FIRST_FRAME:
+                self.drone._flight(ack.cmd)
+
+
+def main():
+    a = argparse.ArgumentParser(description="Fake KY UFO drone")
+    a.add_argument("--transport", choices=["classic", "native"], default="classic")
+    a.add_argument("--variant", choices=[P.TC, P.GL], default=P.TC)
+    a.add_argument("--host", default="127.0.0.1", help="address to listen on")
+    a.add_argument("--model-id", type=int)
+    a.add_argument("--fps", type=float, default=20)
+    a.add_argument("--quality", type=int, choices=P.QUALITIES[:-1], default=50)
+    a.add_argument("--loss", type=float, default=0, help="0..1, outgoing video packets")
+    a.add_argument("--reorder", type=float, default=0, help="0..1, outgoing video packets")
+    a.add_argument("--seed", type=int)
+    a.add_argument("--no-hud", action="store_true")
+    g = a.add_argument_group("simulated assumptions (the real M20's behaviour is unknown)")
+    g.add_argument("--link-loss", choices=["hover", "land", "cut"], default="land")
+    g.add_argument("--gl-one-key", choices=["toggle", "takeoff-only"], default="toggle")
+    g.add_argument("--no-alt-hold", action="store_true", help="TC: manual throttle")
+    o = a.parse_args()
+    cfg = Config(o.transport, o.variant, o.host, model_id=o.model_id, fps=o.fps, quality=o.quality,
+                 loss=o.loss, reorder=o.reorder, seed=o.seed, hud=not o.no_hud,
+                 policy=Policy(o.link_loss, gl_one_key=o.gl_one_key, alt_hold=not o.no_alt_hold))
+    where = (f"rtsp://{o.host}:7070/webcam, control UDP 7099" if o.transport == "classic"
+             else "UDP 8800")
+    print(f"[drone] {o.transport}/{o.variant} on {o.host}: {where}", flush=True)
+    try:
+        asyncio.run(FakeDrone(cfg).run())
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
