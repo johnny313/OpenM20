@@ -7,7 +7,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from m20.sim import Config, FakeDrone  # noqa: E402
+from m20_sim.sim import Config, FakeDrone  # noqa: E402
 
 
 @pytest.fixture

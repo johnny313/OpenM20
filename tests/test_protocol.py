@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 from PIL import Image
 
-from m20 import protocol as P
+from m20_sim import protocol as P
 
 
 def test_documented_examples():

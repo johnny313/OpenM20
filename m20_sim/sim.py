@@ -1,6 +1,6 @@
 """Fake KY UFO drone: both transports, simulated flight, rendered video.
 
-    python -m m20.sim --transport classic --variant tc
+    python -m m20_sim.sim --transport classic --variant tc
 
 PROTOCOL behaviour follows REFERENCE.md. Everything in `Policy` and
 `FlightModel` is INVENTED: we do not know how a real M20 reacts.
