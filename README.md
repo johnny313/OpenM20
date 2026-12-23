@@ -1,0 +1,59 @@
+# OpenM20
+
+Working out how the Monster M20 toy drone talks to its app, KY UFO, so it can be
+flown by other software.
+
+- [`REFERENCE.md`](REFERENCE.md): how the drone and app communicate, packet by packet
+- `m20_sim/sim.py`: a fake drone for development, so you don't need the real one
+- `m20_sim/protocol.py`: encodes and decodes the packets
+
+## Fake drone
+
+Needs Python 3.11+ and Pillow. It speaks the drone's protocol, simulates simple
+flight and streams a drawn camera view.
+
+```bash
+pip install pillow
+python -m m20_sim.sim --transport classic --variant gl --model-id 101    # same type as the tested M20
+ffplay -fflags nobuffer rtsp://127.0.0.1:7070/webcam                 # in a second terminal
+```
+
+Use `--transport native` for the other connection type and `--variant tc` for the
+shorter packets. `--loss 0.1` and `--reorder 0.2` imitate bad Wi-Fi. For
+everything else, see `python -m m20_sim.sim --help`.
+
+### What is real and what is made up
+
+The real KY UFO app has flown the fake drone over the classic link (TC and GL) and
+the native link (GL), so the packets match what the app expects.
+
+The flying itself is invented: speeds, what happens when the link drops
+(`--link-loss`), whether the GL take off/land bit toggles (`--gl-one-key`), and how
+often the drone replies. Don't tune anything to these.
+
+### Using it with the KY UFO app
+
+The app only looks for a drone at fixed addresses. With the app running in
+[Waydroid](https://waydro.id) on Linux, give your computer the drone's address:
+
+```bash
+sudo ip addr add 192.168.1.1/32 dev lo
+python -m m20_sim.sim --transport classic --variant gl --model-id 101 --host 192.168.1.1
+```
+
+Start the fake drone before the app. Remove the address before joining a real
+drone's Wi-Fi, or your computer will talk to itself:
+
+```bash
+sudo ip addr del 192.168.1.1/32 dev lo
+```
+
+The native link uses `192.168.169.1` instead, and needs a workaround described in
+section 9 of the reference.
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest -q tests
+```

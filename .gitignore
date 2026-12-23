@@ -1,0 +1,7 @@
+__pycache__/
+.pytest_cache/
+# frames and logs from flights
+runs/
+# the KY UFO app and code decompiled from it
+apk/
+evidence/
