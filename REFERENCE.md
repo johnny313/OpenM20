@@ -179,6 +179,39 @@ CHK = ROLL ^ PITCH ^ THROTTLE ^ YAW ^ FLAGS1 ^ FLAGS2
 | FLAGS2 | `01` | headless mode | while on | [C] |
 | | `02` | altitude hold; the GL screen always sets it | constant | [C][R] |
 
+#### Worked example
+
+Hovering, sticks centred, altitude hold on:
+
+```
+66 14 80 80 80 80 00 02 00 00 00 00 00 00 00 00 00 00 02 99
+```
+
+| Byte | Value | Meaning |
+|---|---|---|
+| 0 | `66` | start marker |
+| 1 | `14` | length, 20 |
+| 2 | `80` | roll centred |
+| 3 | `80` | pitch centred |
+| 4 | `80` | throttle centred |
+| 5 | `80` | yaw centred |
+| 6 | `00` | no buttons pressed |
+| 7 | `02` | altitude hold on |
+| 8 to 17 | `00` | unused |
+| 18 | `02` | checksum: `80 ^ 80 ^ 80 ^ 80 ^ 00 ^ 02` |
+| 19 | `99` | end marker |
+
+Pressing take off changes only byte 6 and the checksum:
+
+```
+66 14 80 80 80 80 01 02 00 00 00 00 00 00 00 00 00 00 03 99
+                  ^^                                  ^^
+```
+
+The app sends this for about 1 second, then goes back to the first frame. Landing
+sends exactly the same bytes. On the classic link each frame is sent with `03` in
+front, 21 bytes in total.
+
 ### TC frame, 8 bytes
 
 ```
