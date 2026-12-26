@@ -234,9 +234,13 @@ class Config:
     reorder: float = 0.0    # chance of delaying each outgoing video packet
     seed: int = None
     hud: bool = True
+    camera: str = "forward"     # forward | down (over a tag grid; classic GL only)
+    spacing: float = 0.75       # metres between tags
     policy: Policy = field(default_factory=Policy)
 
     def __post_init__(self):
+        if self.camera == "down" and not self.measured:
+            raise ValueError("the downward camera needs the classic link and GL frames")
         if self.model_id is None:
             self.model_id = 20 if self.variant == P.TC else 93
         if self.fps is None:
@@ -341,10 +345,22 @@ class FakeDrone:
             self.frames += 1
             buf = io.BytesIO()
             extra = {"restart_marker_rows": 1} if self.cfg.measured else {}
-            render(self.model, self.frames, self.cfg.hud, self.cfg.size).save(
+            self._picture().save(
                 buf, "JPEG", quality=self.cfg.quality, subsampling=2, **extra)
             for v in list(self.viewers):
                 v.send(buf.getvalue(), now)
+
+    def _picture(self):
+        m = self.model
+        if self.cfg.camera == "forward":
+            return render(m, self.frames, self.cfg.hud, self.cfg.size)
+        from m20_fly.tags import Grid
+        from .ground import view
+        image = view(m.x, m.y, m.z, math.radians(m.yaw), grid=Grid(spacing=self.cfg.spacing))
+        if self.cfg.hud and m.mode != "ground" and self.frames % self.cfg.fps == 0:
+            print(f"[drone] true position x={m.x:+.2f} y={m.y:+.2f} z={m.z:.2f} "
+                  f"heading={m.yaw:.0f}", flush=True)
+        return Image.fromarray(image[..., ::-1])
 
     # -- classic --
     def _control(self, data, addr):
@@ -583,14 +599,20 @@ def main():
     a.add_argument("--loss", type=float, default=0, help="0..1, outgoing video packets")
     a.add_argument("--reorder", type=float, default=0, help="0..1, outgoing video packets")
     a.add_argument("--seed", type=int)
-    a.add_argument("--no-hud", action="store_true")
+    a.add_argument("--no-hud", action="store_true", help="no text in or about the video")
+    a.add_argument("--camera", choices=["forward", "down"], default="forward",
+                   help="down: over a grid of AprilTags, and print the true position")
+    a.add_argument("--spacing", type=float, default=0.75, help="metres between tags")
     g = a.add_argument_group("simulated assumptions (not measured on a real M20)")
     g.add_argument("--link-loss", choices=["hover", "land", "cut"], default="land")
     g.add_argument("--gl-one-key", choices=["toggle", "takeoff-only"], default="toggle")
     g.add_argument("--no-alt-hold", action="store_true", help="TC: manual throttle")
     o = a.parse_args()
+    if o.camera == "down" and (o.transport, o.variant) != ("classic", P.GL):
+        a.error("--camera down needs --transport classic --variant gl")
     cfg = Config(o.transport, o.variant, o.host, model_id=o.model_id, fps=o.fps, quality=o.quality,
                  loss=o.loss, reorder=o.reorder, seed=o.seed, hud=not o.no_hud,
+                 camera=o.camera, spacing=o.spacing,
                  policy=Policy(o.link_loss, gl_one_key=o.gl_one_key, alt_hold=not o.no_alt_hold))
     where = (f"rtsp://{o.host}:7070/webcam, control UDP 7099" if o.transport == "classic"
              else "UDP 8800")

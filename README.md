@@ -57,6 +57,28 @@ sudo ip addr del 192.168.1.1/32 dev lo
 The native link uses `192.168.169.1` instead, and needs a workaround described in
 section 9 of the reference.
 
+## Flying the fake drone
+
+Start it with a camera that looks down on a grid of AprilTags, then fly it from a
+second terminal:
+
+```bash
+python -m m20_sim.sim --transport classic --variant gl --model-id 101 --camera down
+python -m m20_fly.cli manual
+```
+
+It prints the position it works out from the tags; the fake drone prints the true one.
+Each flight is recorded to `runs/`. Other commands:
+
+```bash
+python -m m20_fly.cli probe                              # is the drone there? can't move it
+python -m m20_fly.cli replay tests/fixtures/takeoff.pcap # play a recorded flight
+python -m m20_fly.cli sheets tags.pdf                    # tags to print
+```
+
+These use the fake drone unless you add `--host 192.168.1.1`. `manual` has not been tried on
+the real drone yet.
+
 ## Tests
 
 ```bash

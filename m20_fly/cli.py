@@ -1,0 +1,229 @@
+"""Command line tools.
+
+    python -m m20_fly.cli probe               is the drone there?
+    python -m m20_fly.cli manual              fly with the keyboard
+    python -m m20_fly.cli replay FILE.pcap    play a recorded flight
+    python -m m20_fly.cli sheets tags.pdf     tags to print
+
+Commands use the simulator unless you give --host 192.168.1.1, the real drone.
+"""
+import argparse
+import math
+import sys
+import time
+
+from .link import CONTROL_PORT, Link
+from .record import Recorder
+from .replay import Replay
+from .tags import Grid, TagLocator, save_sheets
+from .types import Controls
+from .video import RTSP_PORT, Video
+
+HELP = ("W/S up/down   A/D turn   arrows move   SPACE take off or land   "
+        "X EMERGENCY STOP   ESC quit")
+
+
+def describe(fix):
+    if fix is None:
+        return "no tags in view"
+    return (f"x={fix.x:+.2f} y={fix.y:+.2f} z={fix.z:.2f} m  "
+            f"heading={round(math.degrees(fix.heading)) % 360}  ±{fix.error * 100:.0f} cm  "
+            f"tags {' '.join(map(str, fix.tag_ids))}")
+
+
+class Window:
+    """Shows video and tracks held keys. Must be used from the main thread."""
+
+    def __init__(self, title):
+        import pygame
+        self.pg = pygame
+        pygame.init()
+        self.screen = pygame.display.set_mode((960, 588))
+        pygame.display.set_caption(title)
+        self.font = pygame.font.Font(None, 22)
+        self.held = set()
+
+    def pressed(self):
+        """Return the names of keys pressed since the last call; "quit" if closed."""
+        pg, new = self.pg, []
+        for e in pg.event.get():
+            if e.type == pg.QUIT:
+                new.append("quit")
+            elif e.type == pg.KEYDOWN:
+                name = pg.key.name(e.key)
+                self.held.add(name)
+                new.append(name)
+            elif e.type == pg.KEYUP:
+                self.held.discard(pg.key.name(e.key))
+            elif e.type == pg.WINDOWFOCUSLOST:
+                self.held.clear()       # we won't hear these keys being released
+        return new
+
+    def draw(self, image, *lines):
+        pg = self.pg
+        self.screen.fill((25, 25, 25))
+        if image is not None:
+            h, w = image.shape[:2]
+            picture = pg.image.frombuffer(image[..., ::-1].tobytes(), (w, h), "RGB")
+            self.screen.blit(pg.transform.smoothscale(picture, (960, 528)), (0, 0))
+        for i, line in enumerate(lines):
+            self.screen.blit(self.font.render(line, True, (235, 235, 235)), (10, 534 + 26 * i))
+        pg.display.flip()
+
+    def close(self):
+        self.pg.quit()
+
+
+def sticks(held, tilt=45, turn=60, climb=60):
+    """Controls for the keys held down. Letting go centres the stick."""
+    axis = lambda more, less, size: 128 + size * ((more in held) - (less in held))
+    return Controls(roll=axis("right", "left", tilt), pitch=axis("up", "down", tilt),
+                    throttle=axis("w", "s", climb), yaw=axis("d", "a", turn))
+
+
+class TagPrinter:
+    """Locates each new frame and prints the result twice a second."""
+
+    def __init__(self, grid, on_fix=None):
+        self.locator, self.on_fix = TagLocator(grid), on_fix or (lambda fix: None)
+        self.fix, self._frame, self._printed = None, None, 0.0
+
+    def update(self, frame):
+        if frame is None or frame is self._frame:
+            return
+        self._frame, self.fix = frame, self.locator.locate(frame)
+        if self.fix:
+            self.on_fix(self.fix)
+            if time.monotonic() - self._printed > 0.5:
+                self._printed = time.monotonic()
+                print(describe(self.fix), flush=True)
+
+
+def probe(o):
+    """Send heartbeats only, which can't move the drone, and report what answers."""
+    print(f"Looking for a drone at {o.host} (heartbeats only) ...", flush=True)
+    with (Link(o.host, o.control_port, flight=False) as link,
+          Video(o.host, o.rtsp_port) as video):
+        time.sleep(o.seconds)
+        frame, done = video.latest(), video.assembler
+        replies = link.replies
+    if replies:
+        print(f"Control: {replies / o.seconds:.1f} replies/s, model {link.last_reply[0]}, "
+              f"last {link.last_reply.hex(' ')}")
+    else:
+        print("Control: no replies")
+    if frame is not None:
+        h, w = frame.image.shape[:2]
+        print(f"Video:   {w}x{h}, {done.complete / o.seconds:.1f} complete frames/s, "
+              f"{done.incomplete} incomplete")
+    else:
+        print(f"Video:   none ({video.error or 'no complete frame'})")
+    return 0 if replies and frame is not None else 1
+
+
+def manual(o):
+    recorder = None if o.no_record else Recorder()
+    link = Link(o.host, o.control_port, on_packet=recorder and recorder.control)
+    video = Video(o.host, o.rtsp_port, on_packet=recorder and recorder.video)
+    log = lambda name, **kw: recorder and recorder.event(name, **kw)
+    tags = TagPrinter(Grid(spacing=o.spacing), lambda f: log("fix", x=f.x, y=f.y, z=f.z,
+                                                           heading=f.heading, error=f.error))
+    window = Window(f"OpenM20 manual: {o.host}")
+    print(HELP, flush=True)
+    note, quit_asked, presses = "", -9.0, 0
+    try:
+        with link, video:
+            while True:
+                now = time.monotonic()
+                for key in window.pressed():
+                    if key == "x":
+                        link.emergency_stop()
+                        log("emergency stop")
+                        note = "EMERGENCY STOP sent"
+                    elif key == "space":
+                        ok = link.press_toggle()
+                        presses += ok
+                        log("toggle", accepted=ok)
+                        note = "take off / land pressed" if ok else "too soon: press ignored"
+                    elif key in ("escape", "quit"):
+                        if presses % 2 == 0 or now - quit_asked < 3:
+                            return 0
+                        quit_asked = now
+                        note = "The drone may still be FLYING. Land first, or press ESC again."
+                link.set(sticks(window.held))
+                frame = video.latest()
+                fresh = frame is not None and now - frame.arrived < 1
+                tags.update(frame)
+                status = (f"link {'OK' if link.alive() else 'NO REPLY'}   "
+                          f"video {'OK' if fresh else 'NONE'}   "
+                          f"{describe(tags.fix) if fresh else ''}   {note}")
+                window.draw(frame.image if frame else None, status, HELP)
+                time.sleep(0.015)
+    finally:
+        window.close()
+        if recorder:
+            recorder.close()
+            print(f"Recorded to {recorder.path}")
+
+
+def replay(o):
+    window = Window(f"OpenM20 replay: {o.file}")
+    tags = TagPrinter(Grid(spacing=o.spacing))
+    try:
+        with Replay(o.file, speed=o.speed) as r:
+            while not r.finished.is_set():
+                if {"escape", "quit"} & set(window.pressed()):
+                    break
+                frame, c = r.latest(), r.controls
+                tags.update(frame)
+                moves = (f"roll {c.roll} pitch {c.pitch} throttle {c.throttle} yaw {c.yaw}"
+                         f"{'   TAKE OFF/LAND' if c.takeoff else ''}{'   STOP' if c.stop else ''}"
+                         if c else "no commands yet")
+                window.draw(frame.image if frame else None,
+                            f"{r.position:6.1f} s   {r.assembler.complete} frames   {moves}", "ESC quit")
+                time.sleep(0.015)
+    finally:
+        window.close()
+    if r.error:
+        print(f"Replay failed: {r.error}", file=sys.stderr)
+        return 1
+    print(f"Played {r.position:.1f} s, {r.assembler.complete} complete frames")
+    return 0
+
+
+def sheets(o):
+    grid = Grid(spacing=o.spacing)
+    save_sheets(o.file, grid, o.paper)
+    print(f"Wrote {len(grid.ids)} tags to {o.file}, for a grid {o.spacing} m apart")
+    return 0
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser(prog="python -m m20_fly.cli", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = a.add_subparsers(dest="command", required=True)
+    drone, grid = (argparse.ArgumentParser(add_help=False) for _ in range(2))
+    drone.add_argument("--host", default="127.0.0.1", help="default: the simulator")
+    drone.add_argument("--control-port", type=int, default=CONTROL_PORT)
+    drone.add_argument("--rtsp-port", type=int, default=RTSP_PORT)
+    grid.add_argument("--spacing", type=float, default=Grid().spacing, help="metres between tags")
+    p = commands.add_parser("probe", parents=[drone], help="is the drone there?")
+    p.add_argument("--seconds", type=float, default=4)
+    p.set_defaults(run=probe)
+    p = commands.add_parser("manual", parents=[drone, grid], help="fly with the keyboard")
+    p.add_argument("--no-record", action="store_true", help="don't write to runs/")
+    p.set_defaults(run=manual)
+    p = commands.add_parser("replay", parents=[grid], help="play a recorded flight")
+    p.add_argument("file")
+    p.add_argument("--speed", type=float, default=1)
+    p.set_defaults(run=replay)
+    p = commands.add_parser("sheets", parents=[grid], help="write tags to print as a PDF")
+    p.add_argument("file")
+    p.add_argument("--paper", choices=["letter", "a4"], default="letter")
+    p.set_defaults(run=sheets)
+    o = a.parse_args(argv)
+    return o.run(o)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
