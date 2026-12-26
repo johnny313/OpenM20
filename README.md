@@ -6,14 +6,17 @@ flown by other software.
 - [`REFERENCE.md`](REFERENCE.md): how the drone and app communicate, packet by packet
 - `m20_sim/sim.py`: a fake drone for development, so you don't need the real one
 - `m20_sim/protocol.py`: encodes and decodes the packets
+- `m20_fly/`: software that flies the drone, following [`PLAN.md`](PLAN.md)
+
+To set up a development environment, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Fake drone
 
-Needs Python 3.11+ and Pillow. It speaks the drone's protocol, simulates simple
+It speaks the drone's protocol, simulates simple
 flight and streams a drawn camera view.
 
 ```bash
-pip install pillow
+pip install -e ".[dev]"
 python -m m20_sim.sim --transport classic --variant gl --model-id 101    # same type as the tested M20
 ffplay -fflags nobuffer rtsp://127.0.0.1:7070/webcam                 # in a second terminal
 ```
@@ -27,9 +30,12 @@ everything else, see `python -m m20_sim.sim --help`.
 The real KY UFO app has flown the fake drone over the classic link (TC and GL) and
 the native link (GL), so the packets match what the app expects.
 
-The flying itself is invented: speeds, what happens when the link drops
-(`--link-loss`), whether the GL take off/land bit toggles (`--gl-one-key`), and how
-often the drone replies. Don't tune anything to these.
+With `--transport classic --variant gl`, these copy a [real flight](captures/2026-12-24-flysky/):
+the drone's replies, the video format and frame rate, take off and landing times, and
+how it turns.
+
+Everything else is invented, including roll, pitch and climb speeds and what happens
+when the link drops (`--link-loss`). Don't tune anything to these.
 
 ### Using it with the KY UFO app
 
@@ -54,6 +60,5 @@ section 9 of the reference.
 ## Tests
 
 ```bash
-pip install pytest
 python -m pytest -q tests
 ```
