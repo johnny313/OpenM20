@@ -30,4 +30,6 @@ The laptop is 192.168.1.100, the drone 192.168.1.1.
   out at the end of the session, and no received reply changed.
 - Take off and land are one toggle. The video showed the drone going up
   at 25.6 s, down at 132.6 s, up at 148.8 s and down at 150.1 s, all from the same bit.
+- The camera faces forward until about 423 s, and straight down from about 444 s. It
+  was tilted by hand in between, so only the later part suits downward-camera work.
 - The last reply is at 834.9 s. The laptop lost the drone's Wi-Fi at about 838 s.

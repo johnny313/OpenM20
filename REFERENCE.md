@@ -296,6 +296,14 @@ The app reads at most 20 bytes.
 | 2, model 100 only | screen orientation: 1 or 3 landscape, 2 portrait |
 | 2, TC only | `4d` photo button, `58` video button on the remote |
 
+The tested M20 sent the same 11 bytes in all 7,573 replies of a 14-minute session,
+in the air and on the ground: `65 02 31 46 31 46 00 00 00 00 00`, about 9 a second.
+They carry no flight state. Byte 2 = `31` does not fit the table above. [D]
+The battery ran out at the end of that session and the replies still did not change,
+up to the last one received, so they carry no battery level or early warning. [D]
+The video stream has no extra data either: no RTP extensions, and only 0 to 3 zero
+padding bytes after each JPEG. [D]
+
 **Remote button reply**, when byte 0 is `66` (GL screen). Every form only
 presses the app's own photo or record button:
 
@@ -318,8 +326,9 @@ reply handler that was read.
   complete image, passing it straight to Android's image decoder. [C]
 - The stream is therefore most likely RTP/JPEG (MJPEG). [I] A simulated RTP/JPEG
   stream plays correctly in the app. [R]
-- The tested drone's own stream has only been viewed in KY UFO so far. Whether
-  FFmpeg or OpenCV opens it directly is untested.
+- Confirmed on the tested drone: RTP/JPEG (payload type 26, JPEG type 65, Q 255 with
+  tables in each frame, restart interval 40), about 11 to 13 frames/s. FFmpeg opens
+  it directly over UDP. [D]
 
 ---
 
@@ -573,9 +582,14 @@ the M20 this way.
 Not yet measured on a real M20:
 
 - [ ] What it does when packets stop: hover, land or drop. Test without propellers.
-- [ ] Whether the GL take off/land bit really toggles
-- [ ] Full contents and timing of its replies on UDP 7099
-- [ ] Exact video codec, frame rate and delay
+  One real link loss in flight: it came down by itself, landing or drop not known.
+  The battery ran out at about the same time, so the cause is not clear [D]
+- [x] Whether the GL take off/land bit really toggles: yes, the video shows it rising
+  and landing on alternate 1 s presses of the same bit [D]
+- [x] Contents and timing of its replies on UDP 7099: constant, see section 5
+- [x] Video codec and frame rate: see section 6
+- [ ] Video delay
+- [ ] Meaning of reply bytes 2 to 5 (`31 46 31 46`)
 - [ ] Real turn rate, speed, and take off and landing times
 - [ ] Whether flip or light work when their GL bits are set
 - [ ] Whether it has a second camera, and what `06` and `09` do
