@@ -54,7 +54,7 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 
 ### 1.0 Project base (both, together)
 - **Needs:** nothing.
-- **Build:** `m20_fly/` package, `types.py`, dependencies (Python 3.13, OpenCV, NumPy, Pillow, pytest), CI running the tests, `CONTRIBUTING.md` with setup steps and the ownership table. Update `REFERENCE.md` with the facts above.
+- **Build:** `m20_fly/` package, `types.py`, dependencies (Python 3.13, OpenCV, NumPy, Pillow, pygame-ce, pytest), CI running the tests, `CONTRIBUTING.md` with setup steps and the ownership table. Update `REFERENCE.md` with the facts above.
 - **Done when:** a fresh clone passes `python -m pytest -q tests` from the written steps alone.
 
 ### 1A Link (A)
