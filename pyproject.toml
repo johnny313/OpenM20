@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openm20"
+version = "0.1.0"
+description = "Protocol, simulator and automated flight for the Monster M20 drone"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2",
+    "opencv-python-headless>=4.10,<6",
+    "pillow>=11",
+    "pygame-ce>=2.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["m20_fly", "m20_sim"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not slow'"
+markers = ["slow: long or whole-capture tests; run with -m slow"]

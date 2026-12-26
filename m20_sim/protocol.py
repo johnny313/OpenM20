@@ -210,6 +210,18 @@ def _split_jpeg(jpeg):
             return bytes(out), jpeg[p:-2]
 
 
+def quant_tables(header):
+    """The quantization tables in a JPEG header, 64 bytes each, in order."""
+    out, p = b"", 2
+    while p < len(header) and header[p + 1] != 0xDA:
+        n = int.from_bytes(header[p + 2:p + 4], "big")
+        if header[p + 1] == 0xDB:
+            tables = header[p + 4:p + 2 + n]
+            out += b"".join(tables[i + 1:i + 65] for i in range(0, len(tables), 65))
+        p += 2 + n
+    return out
+
+
 @lru_cache
 def jpeg_header(quality, width, height):
     """The header KY UFO adds to native frames (4:4:4, standard tables)."""

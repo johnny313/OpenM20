@@ -5,3 +5,6 @@ runs/
 # the KY UFO app and code decompiled from it
 apk/
 evidence/
+.venv/
+*.egg-info/
+build/

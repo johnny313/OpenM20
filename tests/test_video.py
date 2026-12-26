@@ -1,0 +1,124 @@
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from m20_fly.link import Link
+from m20_fly.record import Recorder
+from m20_fly.replay import Replay, read_udp
+from m20_fly.video import Assembler, Video
+from m20_sim import protocol as P
+
+ROOT = Path(__file__).parent.parent
+CLIP = ROOT / "tests/fixtures/takeoff.pcap"
+
+
+def rtp_packets():
+    return [(t, d) for t, s, p, d in read_udp(CLIP) if len(d) > 100]
+
+
+def test_clip_replays_video_commands_and_replies():
+    kinds, r = {}, Replay(CLIP)
+    for _, kind, value in r.events():
+        kinds.setdefault(kind, []).append(value)
+    assert len(kinds["jpeg"]) >= 40 and r.assembler.rejected == 0
+    assert len(kinds["controls"]) == pytest.approx(100, abs=1)
+    assert any(c.takeoff for c in kinds["controls"])
+    assert set(kinds["reply"]) == {bytes.fromhex("6502314631460000000000")}
+
+
+def test_a_lost_packet_loses_only_its_frame():
+    packets = rtp_packets()
+    count = lambda ps: sum(a.add(d, t) is not None for a in [Assembler()] for t, d in ps)
+    # Drop a packet from the middle of a frame that is otherwise complete.
+    whole = Assembler()
+    done = [i for i, (t, d) in enumerate(packets) if whole.add(d, t)]
+    i = done[10] - 1
+    assert count(packets[:i] + packets[i + 1:]) == count(packets) - 1
+
+
+def test_a_late_frame_is_recovered_but_not_shown():
+    packets = rtp_packets()
+    a = Assembler()
+    done = [i for i, (t, d) in enumerate(packets) if a.add(d, t)]
+    late, end = done[5], done[6]        # finish frame 5 after frame 6
+    order = packets[:late] + packets[late + 1:end + 1] + [packets[late]]
+    r, a = Replay(CLIP), Assembler()
+    frames = [f for t, d in order if (f := a.add(d, t))]
+    assert len(frames) == 7
+    shown = [r._publish(jpeg, first, first) for jpeg, first in frames]
+    assert shown[5] is not None and shown[6] is None
+
+
+def test_junk_packets_are_ignored():
+    a = Assembler()
+    good = rtp_packets()[0][1]
+    for data in (b"", b"\x80" * 5, good[:14], good[:21], good[:26], os.urandom(500), good[:30]):
+        assert a.add(data, 0) is None
+
+
+def test_live_video_from_the_simulator(drone):
+    d = drone(transport="classic", variant=P.GL, model_id=101)
+    with Video("127.0.0.1", d.cfg.rtsp_port) as v:
+        first = v.wait(5)
+        assert first is not None, v.error
+        assert first.image.shape == (352, 640, 3)
+        sky = first.image[5, 600]       # colours are right, so the tables are right
+        assert np.abs(sky.astype(int) - (220, 170, 120)).max() < 12
+        time.sleep(2)
+        assert v.assembler.complete == pytest.approx(13 * 2, abs=5)
+        assert v.latest() is not first
+        assert v.assembler.rejected == 0 and v.connections == 1
+
+
+def test_video_reconnects(drone):
+    d = drone(transport="classic", variant=P.GL)
+    with Video("127.0.0.1", d.cfg.rtsp_port) as v:
+        assert v.wait(5)
+        for viewer in list(d.viewers):
+            d.loop.call_soon_threadsafe(viewer.writer.close)
+        before, end = v.latest(), time.monotonic() + 8
+        while v.connections < 2 and time.monotonic() < end:
+            time.sleep(0.05)
+        assert v.connections == 2
+        assert v.wait(3, newer_than=v.latest()) is not before
+
+
+def test_a_recording_replays(drone, tmp_path):
+    d = drone(transport="classic", variant=P.GL, model_id=101)
+    rec = Recorder(tmp_path)
+    with (Link("127.0.0.1", d.cfg.control_port, on_packet=rec.control) as link,
+          Video("127.0.0.1", d.cfg.rtsp_port, on_packet=rec.video) as v):
+        assert v.wait(5)
+        for _ in range(20):
+            link.set(P.Controls(yaw=150))
+            time.sleep(0.05)
+        live = v.assembler.complete
+    rec.close()
+    r = Replay(rec.path / "packets.pcap")
+    kinds = [(k, x) for _, k, x in r.events()]
+    assert sum(k == "jpeg" for k, _ in kinds) >= live
+    assert ("controls", P.Controls(yaw=150)) in kinds
+    assert any(k == "reply" for k, _ in kinds)
+
+
+def test_timed_replay():
+    with Replay(CLIP, speed=5) as r:
+        assert r.wait(2).image.shape == (352, 640, 3)
+        assert r.finished.wait(3) and r.error is None
+        assert r.controls is not None and r.position == pytest.approx(5, abs=0.2)
+
+
+@pytest.mark.slow
+def test_full_capture(tmp_path):
+    folder = ROOT / "captures/2026-12-24-flysky"
+    parts = b"".join((folder / f"flight-video.pcap.tar.xz.part{i}").read_bytes() for i in (0, 1))
+    subprocess.run(["tar", "xJ", "-C", tmp_path], input=parts, check=True)
+    r = Replay(next(tmp_path.glob("*.pcap")))
+    counts = {}
+    for _, kind, _ in r.events():
+        counts[kind] = counts.get(kind, 0) + 1
+    assert counts == {"jpeg": 8822, "controls": 16554, "reply": 7573}
