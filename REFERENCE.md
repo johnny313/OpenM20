@@ -309,6 +309,11 @@ of them. Gaps reach 2 s. They only prove that the link is alive.
 | 2, model 100 only | screen orientation: 1 or 3 landscape, 2 portrait |
 | 2, TC only | `4d` photo button, `58` video button on the remote |
 
+On the tested M20, byte 2 = `31` does not fit this table. The battery ran out at the end
+of the captured session and the replies did not change, so they give no battery level or
+early warning. The video carries no extra data either: no RTP extensions, and only 0 to
+3 zero padding bytes after each JPEG. [P]
+
 **Remote button reply**, when byte 0 is `66` (GL screen). Every form only
 presses the app's own photo or record button:
 
@@ -599,10 +604,13 @@ the M20 this way.
 Not yet measured on a real M20:
 
 - [ ] What it does when packets stop: hover, land or drop. Test without propellers.
+  One real link loss in flight: it came down by itself, landing or drop not known.
+  The battery ran out at about the same time, so the cause is not clear [D]
 - [x] Whether the GL take off/land bit really toggles: it does (section 13)
 - [x] Full contents and timing of its replies on UDP 7099 (section 5)
 - [x] Exact video codec and frame rate (section 6)
 - [ ] Video delay
+- [ ] Meaning of reply bytes 2 to 5 (`31 46 31 46`)
 - [x] Real turn rate, take off and landing times (section 13)
 - [ ] Real speed in m/s, wind limits, obstacle avoidance
 - [ ] Whether flip or light work when their GL bits are set

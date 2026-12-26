@@ -2,7 +2,8 @@
 
 ## Setup
 
-Needs Python 3.13.
+Needs Python 3.13, and `ffmpeg` for the `m20_sim/client.py` and `flysky.py` tests
+(`brew install ffmpeg` or `sudo apt install ffmpeg`).
 
 ```bash
 git clone https://github.com/johnny313/OpenM20.git
