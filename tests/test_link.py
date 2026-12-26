@@ -99,7 +99,9 @@ def check_timing(connect, seconds):
         link.set(P.Controls(yaw=140))
         time.sleep(0.02)
     gaps = [b[0] - a[0] for a, b in zip(sent, sent[1:])]
-    print(f"{len(gaps)} gaps, {min(gaps) * 1000:.1f} to {max(gaps) * 1000:.1f} ms")
+    bad = [round(g * 1000, 1) for g in gaps if not 0.04 <= g <= 0.06]
+    print(f"{len(gaps)} gaps, {min(gaps) * 1000:.1f} to {max(gaps) * 1000:.1f} ms; "
+          f"{len(bad)} outside 40-60: {bad[:20]}")
     assert len(sent) == pytest.approx(seconds / 0.05, rel=0.01, abs=2)
     return gaps
 

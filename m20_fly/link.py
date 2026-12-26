@@ -121,9 +121,8 @@ class Link:
             if self.flight:
                 self._send(b"\x03" + P.encode_flight(P.GL, self.current(now)))
                 self.frames_sent += 1
-            due += FRAME_EVERY
-            if due < time.monotonic():      # we stalled: carry on from now, don't catch up
-                due = time.monotonic() + FRAME_EVERY
+            # After a late frame, space the next ones from it instead of catching up.
+            due = (due if now - due < 0.005 else now) + FRAME_EVERY
             # The system wakes long sleeps up to 10% late, so finish with short ones.
             self._done.wait(max(0, due - time.monotonic() - 0.008))
             while (left := due - time.monotonic()) > 0:
