@@ -1,0 +1,284 @@
+"""Live video: RTP/JPEG type 65 over UDP, newest frame only.
+
+`Assembler` turns RTP packets into JPEGs and has no network code, so replay.py uses it too.
+"""
+import io
+import re
+import select
+import socket
+import struct
+import threading
+import time
+from functools import lru_cache
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from .types import Frame
+
+RTSP_PORT = 7070
+SILENCE = 3.0           # reconnect after this long without video
+KEEPALIVE = 30.0
+
+
+@lru_cache
+def _huffman_tables():
+    """The standard Huffman segments; RTP/JPEG never sends them (RFC 2435, appendix B)."""
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16)).save(buf, "JPEG")
+    jpeg, out, at = buf.getvalue(), b"", 2
+    while jpeg[at + 1] != 0xDA:
+        size = 2 + int.from_bytes(jpeg[at + 2:at + 4], "big")
+        if jpeg[at + 1] == 0xC4:
+            out += jpeg[at:at + size]
+        at += size
+    return out
+
+
+@lru_cache
+def jpeg_header(width, height, restart, tables):
+    """The JPEG header for a 4:2:0 frame, which the drone leaves out."""
+    return (b"\xff\xd8"
+            + b"\xff\xdb\x00\x43\x00" + tables[:64] + b"\xff\xdb\x00\x43\x01" + tables[64:]
+            + (struct.pack(">HHH", 0xFFDD, 4, restart) if restart else b"")
+            + struct.pack(">HHBHHB", 0xFFC0, 17, 8, height, width, 3)
+            + bytes([1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1])
+            + _huffman_tables()
+            + bytes.fromhex("ffda000c03010002110311003f00"))
+
+
+class _Partial:
+    def __init__(self, now):
+        self.first, self.parts, self.end = now, {}, None
+        self.header = None
+
+
+class Assembler:
+    """Feed RTP packets in; get a complete JPEG back when its last piece arrives.
+
+    A late packet can complete a frame after the next one. `NewestFrame` skips those.
+    """
+
+    def __init__(self):
+        self.complete = self.incomplete = self.rejected = 0
+        self._open = {}         # (source, timestamp) -> _Partial, oldest first
+
+    def add(self, packet, now):
+        """Return (jpeg, arrival time of its first packet), or None."""
+        if len(packet) < 20 or packet[0] >> 6 != 2 or packet[1] & 0x7F != 26:
+            return None
+        last, stamp, source = packet[1] >> 7, *struct.unpack_from(">II", packet, 4)
+        at = 12 + 4 * (packet[0] & 15)
+        try:
+            offset = int.from_bytes(packet[at + 1:at + 4], "big")
+            kind, quality, width, height = packet[at + 4:at + 8]
+            at, restart = at + 8, 0
+            if kind not in (1, 65) or quality < 128:
+                raise ValueError("not the format the M20 sends")
+            if kind >= 64:
+                restart, at = struct.unpack_from(">H", packet, at)[0], at + 4
+            tables = None
+            if offset == 0:
+                size, = struct.unpack_from(">H", packet, at + 2)
+                tables, at = packet[at + 4:at + 4 + size], at + 4 + size
+                if len(tables) != 128:
+                    raise ValueError("expected two 64-byte tables")
+        except (ValueError, struct.error):
+            self.rejected += 1
+            return None
+
+        key = source, stamp
+        frame = self._open.get(key)
+        if frame is None:
+            frame = self._open[key] = _Partial(now)
+            while len(self._open) > 2:      # two, so slightly late packets still count
+                del self._open[next(iter(self._open))]
+                self.incomplete += 1
+        frame.parts[offset] = packet[at:]
+        if tables:
+            frame.header = width * 8, height * 8, restart, bytes(tables)
+        if last:
+            frame.end = offset + len(packet) - at
+        if frame.end is None or frame.header is None:
+            return None
+        if sum(map(len, frame.parts.values())) < frame.end:
+            return None
+        body = b""
+        while part := frame.parts.get(len(body)):
+            body += part
+        if len(body) != frame.end:
+            return None
+        del self._open[key]
+        self.complete += 1
+        return jpeg_header(*frame.header) + body, frame.first
+
+
+class NewestFrame:
+    """Holds only the newest frame. Live video and replay both offer this."""
+
+    def __init__(self):
+        self._frame, self._fresh = None, threading.Condition()
+
+    def latest(self):
+        return self._frame
+
+    def wait(self, timeout, newer_than=None):
+        """Wait for a frame other than `newer_than`. None if there isn't one in time."""
+        with self._fresh:
+            ok = self._fresh.wait_for(
+                lambda: self._frame is not None and self._frame is not newer_than, timeout)
+            return self._frame if ok else None
+
+    def _publish(self, jpeg, captured, arrived):
+        if self._frame is not None and captured <= self._frame.captured:
+            return None             # completed late; we already have a newer one
+        image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            return None
+        frame = Frame(image, captured, arrived)
+        with self._fresh:
+            self._frame = frame
+            self._fresh.notify_all()
+        return frame
+
+
+class Video(NewestFrame):
+    """Live video from the drone or simulator. Reconnects by itself.
+
+    `delay` is the camera-to-arrival time. It is unknown until M3 measures it.
+    `on_packet(data, time)` sees every RTP packet.
+    """
+
+    def __init__(self, host="127.0.0.1", port=RTSP_PORT, delay=0.0, on_packet=None):
+        super().__init__()
+        self.host, self.port, self.delay = host, port, delay
+        self.on_packet = on_packet or (lambda data, now: None)
+        self.assembler, self.connections, self.error = Assembler(), 0, None
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="video", daemon=True)
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def start(self):
+        self._thread.start()
+
+    def close(self):
+        self._done.set()
+        if self._thread.is_alive():
+            self._thread.join(5)
+
+    def _run(self):
+        while not self._done.is_set():
+            try:
+                self._session()
+            except (OSError, ValueError) as e:
+                self.error = str(e) or type(e).__name__
+            self._done.wait(0.5)
+
+    def _session(self):
+        url = f"rtsp://{self.host}:{self.port}/webcam"
+        rtp, rtcp = _port_pair()
+        with rtp, rtcp, socket.create_connection((self.host, self.port), timeout=3) as tcp:
+            rtsp = _Rtsp(tcp)
+            rtsp.ask("OPTIONS", url)
+            _, sdp = rtsp.ask("DESCRIBE", url, "Accept: application/sdp")
+            track = re.search(r"m=video.*?a=control:(\S+)", sdp, re.S)
+            if not track:
+                raise ValueError("the drone offered no video track")
+            track = track[1] if "://" in track[1] else f"{url}/{track[1]}"
+            port = rtp.getsockname()[1]
+            headers, _ = rtsp.ask("SETUP", track,
+                                  f"Transport: RTP/AVP/UDP;unicast;client_port={port}-{port + 1}")
+            rtsp.session = headers.get("session", "").split(";")[0]
+            rtsp.ask("PLAY", url + "/", "Range: npt=0.000-")
+            self.connections += 1
+            self.error = None
+            try:
+                self._receive(rtp, rtcp, tcp, rtsp, url)
+            finally:
+                if self._done.is_set():
+                    try:
+                        rtsp.send("TEARDOWN", url + "/")
+                    except OSError:
+                        pass
+
+    def _receive(self, rtp, rtcp, tcp, rtsp, url):
+        heard = asked = time.monotonic()
+        while not self._done.is_set():
+            ready, _, _ = select.select([rtp, rtcp, tcp], [], [], 0.2)
+            now = time.monotonic()
+            if tcp in ready and not tcp.recv(4096):     # answers to OPTIONS are ignored
+                raise ConnectionError("the drone closed the video connection")
+            if rtcp in ready:
+                rtcp.recv(2048)
+            if rtp in ready:
+                data, addr = rtp.recvfrom(65535)
+                if addr[0] == self.host:
+                    heard = now
+                    self.on_packet(data, now)
+                    if done := self.assembler.add(data, now):
+                        self._publish(done[0], done[1] - self.delay, now)
+            if now - heard > SILENCE:
+                raise ConnectionError(f"no video for {SILENCE:.0f} s")
+            if now - asked > KEEPALIVE:
+                rtsp.send("OPTIONS", url + "/")
+                asked = now
+
+
+def _port_pair():
+    """Two UDP sockets on an even port and the next one, as RTP expects."""
+    for _ in range(50):
+        rtp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rtcp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            rtp.bind(("", 0))
+            port = rtp.getsockname()[1]
+            if port % 2 == 0:
+                rtcp.bind(("", port + 1))
+                rtp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+                return rtp, rtcp
+        except OSError:
+            pass
+        rtp.close()
+        rtcp.close()
+    raise OSError("no free pair of UDP ports")
+
+
+class _Rtsp:
+    def __init__(self, tcp):
+        self.tcp, self.cseq, self.session, self.buffer = tcp, 0, "", b""
+
+    def send(self, method, url, *headers):
+        self.cseq += 1
+        lines = [f"{method} {url} RTSP/1.0", f"CSeq: {self.cseq}", *headers]
+        if self.session:
+            lines.append(f"Session: {self.session}")
+        self.tcp.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+
+    def ask(self, method, url, *headers):
+        """Send a request and return (headers, body)."""
+        self.send(method, url, *headers)
+        while b"\r\n\r\n" not in self.buffer:
+            self._more()
+        head, self.buffer = self.buffer.split(b"\r\n\r\n", 1)
+        status, *lines = head.decode("latin1").split("\r\n")
+        if status.split(" ")[1:2] != ["200"]:
+            raise ValueError(f"{method} failed: {status}")
+        found = {k.strip().lower(): v.strip() for k, _, v in (x.partition(":") for x in lines)}
+        size = int(found.get("content-length", 0))
+        while len(self.buffer) < size:
+            self._more()
+        body, self.buffer = self.buffer[:size], self.buffer[size:]
+        return found, body.decode("latin1")
+
+    def _more(self):
+        data = self.tcp.recv(4096)
+        if not data:
+            raise ConnectionError("the drone closed the video connection")
+        self.buffer += data
