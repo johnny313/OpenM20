@@ -165,4 +165,5 @@ Never send "land" when we believe the drone is down, because it would take off. 
 
 ## Open points
 
-- The FlySky client that made the capture isn't in the repo. Sharing it before 1A would save work and give proven manual takeover for M3.
+- `m20_sim/client.py` and `m20_sim/flysky.py`, from the client that made the capture, overlap with `m20_fly/link.py` and `video.py`. Agree which link to keep, and move the FlySky remote onto it, before M3 relies on it for takeover.
+- The failsafe table has no row for a lost link. If the drone lands itself after losing the link, a later "land" would make it take off again. Settle this before 2C.

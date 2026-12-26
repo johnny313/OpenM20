@@ -6,9 +6,11 @@ flown by other software.
 - [`REFERENCE.md`](REFERENCE.md): how the drone and app communicate, packet by packet
 - `m20_sim/sim.py`: a fake drone for development, so you don't need the real one
 - `m20_sim/protocol.py`: encodes and decodes the packets
+- `m20_fly/`: software that flies the drone, following [`PLAN.md`](PLAN.md)
 - `m20_sim/client.py`: `DroneClient`, latest video frame in, stick commands out
 - `m20_sim/flysky.py`: flies the drone with a FlySky USB remote
-- [`PLAN.md`](PLAN.md): the plan for automated flight
+
+To set up a development environment, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Fake drone
 
@@ -75,6 +77,7 @@ already down makes it take off.
 An earlier version of this code flew a real M20 on 2026-12-24. `client.py` has
 changed since, and the current version has only been tested on the fake drone.
 `scripts/fly_video.py` has no automated test.
+
 ## Flying the fake drone
 
 Start it with a camera that looks down on a grid of AprilTags, then fly it from a
@@ -99,7 +102,7 @@ real drone with `manual` until the bench tests in phase 3A of [`PLAN.md`](PLAN.m
 
 ## Tests
 
-Needs `ffmpeg` too.
+The `client.py` and `flysky.py` tests also need `ffmpeg`.
 
 ```bash
 python -m pytest -q tests
