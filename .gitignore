@@ -5,5 +5,11 @@ runs/
 # the KY UFO app and code decompiled from it
 apk/
 evidence/
+
 # your own remote's stick mapping
 flysky.json
+
+.venv/
+*.egg-info/
+build/
+

@@ -1,0 +1,86 @@
+import math
+
+import cv2
+import numpy as np
+import pytest
+
+from m20_fly.tags import Grid, TagLocator, save_sheets
+from m20_sim.ground import view
+
+
+def degrade(image, rng, blur):
+    """Blur, noise and JPEG, roughly like the real camera."""
+    image = cv2.GaussianBlur(image, (0, 0), blur)
+    image = np.clip(image + rng.normal(0, 4, image.shape), 0, 255).astype(np.uint8)
+    return cv2.imdecode(cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 60])[1], 1)
+
+
+def errors(spacing, z, tilt, n=150):
+    """Fixes at random places within 1 m of the centre: (tags seen, error, estimate)."""
+    grid, rng, out = Grid(spacing=spacing), np.random.default_rng(5), []
+    locator = TagLocator(grid)
+    for _ in range(n):
+        x, y = rng.uniform(-1, 1, 2)
+        heading, way = rng.uniform(-math.pi, math.pi, 2)
+        lean = math.radians(tilt)
+        image = view(x, y, z, heading, lean * math.sin(way), lean * math.cos(way), grid)
+        fix = locator.solve(locator.detect(degrade(image, rng, rng.uniform(0.3, 1.2))), 0)
+        if fix:
+            out.append((len(fix.tag_ids), math.dist((fix.x, fix.y, fix.z), (x, y, z)), fix.error))
+    return np.array(out)
+
+
+@pytest.mark.parametrize("spacing", [0.75, 0.5])
+@pytest.mark.parametrize("tilt", [0, 10])
+def test_position_within_5_cm_at_3_m(spacing, tilt):
+    """Holds when two or more tags are in view. One tag can't fix the tilt well enough."""
+    tags, error, estimate = errors(spacing, 3, tilt).T
+    several = tags > 1
+    assert len(tags) == 150 and several.mean() > 0.85
+    assert np.median(error[several]) < 0.02
+    assert (error[several] < 0.05).mean() > 0.95
+    assert (error < 3 * estimate).mean() > 0.98     # it knows when it is unsure
+    assert (error[estimate < 0.05] < 0.05).mean() > 0.98
+
+
+@pytest.mark.parametrize("x, y, heading", [(0, 0, 0), (0.4, -0.3, 90), (-0.5, 0.2, -135)])
+def test_axes_and_heading(x, y, heading):
+    fix = TagLocator().solve(TagLocator().detect(view(x, y, 3, math.radians(heading))), 7.0)
+    assert (fix.x, fix.y, fix.z) == pytest.approx((x, y, 3), abs=0.05)
+    assert math.degrees(fix.heading) == pytest.approx(heading, abs=1)
+    assert fix.time == 7.0
+
+
+def test_grid_layout():
+    g = Grid()
+    assert g.centre(12) == (0, 0)
+    assert g.centre(0) == (-1.5, 1.5) and g.centre(4) == (1.5, 1.5)
+    assert g.corners(12)[0].tolist() == [-0.085, 0.085, 0]
+
+
+def test_a_misplaced_corner_is_rejected():
+    corners = np.array([[100, 100], [160, 100], [160, 160], [100, 160.0]])
+    locator = TagLocator()
+    assert locator._square(corners)
+    corners[2] += (5, 3)
+    assert not locator._square(corners)
+
+
+def test_nothing_in_view():
+    locator = TagLocator()
+    assert locator.solve(locator.detect(view(20, 20, 3, 0)), 0) is None
+    assert locator.solve(locator.detect(view(0, 0, 0, 0)), 0) is None      # on the ground
+
+
+def test_sheets_are_true_size(tmp_path, monkeypatch):
+    from PIL import Image
+    pages = []
+    monkeypatch.setattr(Image.Image, "save", lambda self, path, fmt, append_images, **kw:
+                        pages.extend([self, *append_images]))
+    save_sheets(tmp_path / "tags.pdf")
+    assert len(pages) == 25
+    image = np.array(pages[7])
+    found = TagLocator()._detector.detectMarkers(image)
+    assert found[1].ravel().tolist() == [7]
+    side = np.linalg.norm(found[0][0][0][0] - found[0][0][0][1])
+    assert side / 300 * 25.4 == pytest.approx(170, abs=0.5)

@@ -12,11 +12,11 @@ flown by other software.
 
 ## Fake drone
 
-Needs Python 3.11+ and Pillow. It speaks the drone's protocol, simulates simple
+It speaks the drone's protocol, simulates simple
 flight and streams a drawn camera view.
 
 ```bash
-pip install pillow
+pip install -e ".[dev]"
 python -m m20_sim.sim --transport classic --variant gl --model-id 101    # same type as the tested M20
 ffplay -fflags nobuffer rtsp://127.0.0.1:7070/webcam                 # in a second terminal
 ```
@@ -30,10 +30,12 @@ everything else, see `python -m m20_sim.sim --help`.
 The real KY UFO app has flown the fake drone over the classic link (TC and GL) and
 the native link (GL), so the packets match what the app expects.
 
-The flying itself is invented: speeds, and what happens when the link drops
-(`--link-loss`). Its replies also differ from the real drone's in content and rate.
-Don't tune anything to these. The GL take off/land bit does toggle on the real M20,
-as it does here by default.
+With `--transport classic --variant gl`, these copy a [real flight](captures/2026-12-24-flysky/):
+the drone's replies, the video format and frame rate, take off and landing times, and
+how it turns.
+
+Everything else is invented, including roll, pitch and climb speeds and what happens
+when the link drops (`--link-loss`). Don't tune anything to these.
 
 ### Using it with the KY UFO app
 
@@ -73,12 +75,32 @@ already down makes it take off.
 An earlier version of this code flew a real M20 on 2026-12-24. `client.py` has
 changed since, and the current version has only been tested on the fake drone.
 `scripts/fly_video.py` has no automated test.
+## Flying the fake drone
+
+Start it with a camera that looks down on a grid of AprilTags, then fly it from a
+second terminal:
+
+```bash
+python -m m20_sim.sim --transport classic --variant gl --model-id 101 --camera down
+python -m m20_fly.cli manual
+```
+
+It prints the position it works out from the tags; the fake drone prints the true one.
+Each flight is recorded to `runs/`. Other commands:
+
+```bash
+python -m m20_fly.cli probe                              # is the drone there? can't move it
+python -m m20_fly.cli replay tests/fixtures/takeoff.pcap # play a recorded flight
+python -m m20_fly.cli sheets tags.pdf                    # tags to print
+```
+
+These use the fake drone unless you add `--host 192.168.1.1`. Don't fly the
+real drone with `manual` until the bench tests in phase 3A of [`PLAN.md`](PLAN.md) are done.
 
 ## Tests
 
 Needs `ffmpeg` too.
 
 ```bash
-pip install pytest
 python -m pytest -q tests
 ```

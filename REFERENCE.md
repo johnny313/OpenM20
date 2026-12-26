@@ -15,20 +15,23 @@ Everything known about how the Monster M20 toy drone and its Android app,
 [9 App behaviour](#9-app-behaviour) ·
 [10 Safety](#10-safety) ·
 [11 Unknowns](#11-unknowns) ·
-[12 Sources](#12-sources)
+[12 Sources](#12-sources) ·
+[13 Measured flight behaviour](#13-measured-flight-behaviour)
 
 ### How each fact is known
 
 | Tag | Meaning |
 |---|---|
 | **[D]** | Seen with a real M20 |
+| **[P]** | Measured in the packet capture of a real M20 flight, `captures/2026-12-24-flysky/` |
 | **[R]** | Seen by running the real app against a simulated drone |
 | **[C]** | Read in the app's decompiled code or disassembly |
 | **[I]** | Inferred, not confirmed |
 
 A tag on a heading or table covers everything under it unless marked otherwise.
 **[C]** and **[R]** describe what the *app* does. They do not prove what the
-drone does with it. No packets to or from a real M20 have been captured yet.
+drone does with it. For that, look for **[D]** and **[P]**. Values marked *(est.)*
+still need confirming.
 
 Bytes are hexadecimal. `u16`, `u32` and `u64` are unsigned integers.
 
@@ -286,6 +289,16 @@ request from the drone. What the drone does with it is unknown.
 
 The app reads at most 20 bytes.
 
+**What the tested M20 sends [P].** Always the same 11 bytes, whether flying or not:
+
+```
+65 02 31 46 31 46 00 00 00 00 00
+```
+
+They start after the first heartbeat and go to the port that sent the latest one. They
+are not answers to heartbeats: they arrive every 80 to 100 ms at any point between two
+of them. Gaps reach 2 s. They only prove that the link is alive.
+
 **Status reply**, when byte 0 is not `66`:
 
 | Byte | Meaning |
@@ -324,11 +337,23 @@ reply handler that was read.
 - 640 x 352 on the tested M20. [D]
 - The app plays it with a modified IJKPlayer and takes each received frame as a
   complete image, passing it straight to Android's image decoder. [C]
-- The stream is therefore most likely RTP/JPEG (MJPEG). [I] A simulated RTP/JPEG
-  stream plays correctly in the app. [R]
-- Confirmed on the tested drone: RTP/JPEG (payload type 26, JPEG type 65, Q 255 with
-  tables in each frame, restart interval 40), about 11 to 13 frames/s. FFmpeg opens
-  it directly over UDP. [D]
+- The stream is RTP/JPEG (RFC 2435) over UDP. FFmpeg opens it directly. [P]
+- A simulated RTP/JPEG stream plays correctly in the app. [R]
+
+What the drone sends [P]:
+
+| | |
+|---|---|
+| Payload type | 26 |
+| JPEG type | 65: 4:2:0 with restart markers |
+| Restart interval | 40 blocks, one row of the picture; count field `ff ff` |
+| Quality | 255: the first packet of each frame carries both quantization tables, 128 bytes |
+| JPEG data per packet | up to 1400 bytes |
+| Frame rate | about 13 fps sent, about 11 fps received complete |
+| Timestamps | 90 kHz clock, usually 6930 or 6840 apart |
+| Gaps | six over 2 s in 14 min, the longest just under 10 s |
+
+FFmpeg's client sent `OPTIONS` every 30 s to keep the session open.
 
 ---
 
@@ -582,15 +607,12 @@ the M20 this way.
 Not yet measured on a real M20:
 
 - [ ] What it does when packets stop: hover, land or drop. Test without propellers.
-  One real link loss in flight: it came down by itself, landing or drop not known.
-  The battery ran out at about the same time, so the cause is not clear [D]
-- [x] Whether the GL take off/land bit really toggles: yes, the video shows it rising
-  and landing on alternate 1 s presses of the same bit [D]
-- [x] Contents and timing of its replies on UDP 7099: constant, see section 5
-- [x] Video codec and frame rate: see section 6
+- [x] Whether the GL take off/land bit really toggles: it does (section 13)
+- [x] Full contents and timing of its replies on UDP 7099 (section 5)
+- [x] Exact video codec and frame rate (section 6)
 - [ ] Video delay
-- [ ] Meaning of reply bytes 2 to 5 (`31 46 31 46`)
-- [ ] Real turn rate, speed, and take off and landing times
+- [x] Real turn rate, take off and landing times (section 13)
+- [ ] Real speed in m/s, wind limits, obstacle avoidance
 - [ ] Whether flip or light work when their GL bits are set
 - [ ] Whether it has a second camera, and what `06` and `09` do
 - [ ] Meaning of reply byte 0 = `66` beyond photo and record
@@ -613,3 +635,20 @@ Not yet measured on a real M20:
   classic link for KY UFO 1.5.8 independently and agrees on ports, RTSP address,
   heartbeat and frame layouts. It differs in two ways: it uses TC for unknown
   model IDs, and it never sets the GL altitude hold bit.
+
+---
+
+## 13. Measured flight behaviour
+
+From the 2026-12-24 flight, altitude hold on. [P]
+
+| | |
+|---|---|
+| Take off and land | the same bit toggles |
+| Take off | motors react 0.3 to 0.5 s after the press, lift-off at 1.2 to 1.4 s |
+| Landing | takes about 3.5 to 4 s |
+| Yaw | about 1.05 deg/s per stick unit, after 0.1 s delay and 0.2 to 0.3 s build-up |
+| Height | responds after about 0.2 s, plus 0.45 s build-up *(est.)* |
+| Roll and pitch | about 0.8 s to peak *(est.)* |
+| Lens | about 1050 px focal length, 34° wide *(est.)* |
+| Battery | about 10 min in the air *(est.)* |
