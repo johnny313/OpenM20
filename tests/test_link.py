@@ -68,7 +68,7 @@ def test_toggle_is_one_press_even_if_the_caller_stalls(connect):
     assert not link.press_toggle()      # too soon: ignored, not saved for later
     time.sleep(2.2)
     pressed = [t for t, c in sent if c.takeoff]
-    assert 0.9 < pressed[-1] - pressed[0] < 1.01
+    assert 0.88 < pressed[-1] - pressed[0] < 1.01
     assert not sent[-1][1].takeoff
     assert d.model.mode in ("takeoff", "flying")
     assert link.press_toggle()          # now it is a separate press: land

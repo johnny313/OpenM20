@@ -124,7 +124,10 @@ class Link:
             due += FRAME_EVERY
             if due < time.monotonic():      # we stalled: carry on from now, don't catch up
                 due = time.monotonic() + FRAME_EVERY
-            self._done.wait(max(0, due - time.monotonic()))
+            # The system wakes long sleeps up to 10% late, so finish with short ones.
+            self._done.wait(max(0, due - time.monotonic() - 0.008))
+            while (left := due - time.monotonic()) > 0:
+                time.sleep(min(left, 0.001))
 
     def _receive_loop(self):
         while not self._done.is_set():
