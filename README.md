@@ -6,6 +6,9 @@ flown by other software.
 - [`REFERENCE.md`](REFERENCE.md): how the drone and app communicate, packet by packet
 - `m20_sim/sim.py`: a fake drone for development, so you don't need the real one
 - `m20_sim/protocol.py`: encodes and decodes the packets
+- `m20_sim/client.py`: `DroneClient`, latest video frame in, stick commands out
+- `m20_sim/flysky.py`: flies the drone with a FlySky USB remote
+- [`PLAN.md`](PLAN.md): the plan for automated flight
 
 ## Fake drone
 
@@ -27,9 +30,10 @@ everything else, see `python -m m20_sim.sim --help`.
 The real KY UFO app has flown the fake drone over the classic link (TC and GL) and
 the native link (GL), so the packets match what the app expects.
 
-The flying itself is invented: speeds, what happens when the link drops
-(`--link-loss`), whether the GL take off/land bit toggles (`--gl-one-key`), and how
-often the drone replies. Don't tune anything to these.
+The flying itself is invented: speeds, and what happens when the link drops
+(`--link-loss`). Its replies also differ from the real drone's in content and rate.
+Don't tune anything to these. The GL take off/land bit does toggle on the real M20,
+as it does here by default.
 
 ### Using it with the KY UFO app
 
@@ -51,7 +55,28 @@ sudo ip addr del 192.168.1.1/32 dev lo
 The native link uses `192.168.169.1` instead, and needs a workaround described in
 section 9 of the reference.
 
+## Flying with a FlySky remote
+
+Linux only. Needs `ffmpeg` for the video. Classic link and GL frames only.
+
+```bash
+python -m m20_sim.flysky --map      # teach it your sticks and switches (once)
+python -m m20_sim.flysky            # show the sticks; sends nothing
+python -m m20_sim.flysky --fly      # control the drone
+scripts/fly_video.py --fly          # the same, with a video window
+```
+
+Read `python -m m20_sim.flysky --help` before flying. Take off and land are the same
+bytes, and the drone never says whether it is flying, so "land" on a drone that is
+already down makes it take off.
+
+An earlier version of this code flew a real M20 on 2026-12-24. `client.py` has
+changed since, and the current version has only been tested on the fake drone.
+`scripts/fly_video.py` has no automated test.
+
 ## Tests
+
+Needs `ffmpeg` too.
 
 ```bash
 pip install pytest
