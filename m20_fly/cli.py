@@ -133,7 +133,7 @@ def manual(o):
                                                            heading=f.heading, error=f.error))
     window = Window(f"OpenM20 manual: {o.host}")
     print(HELP, flush=True)
-    note, quit_asked, presses = "", -9.0, 0
+    note, quit_asked, presses, stalls = "", -9.0, 0, 0
     try:
         with link, video:
             while True:
@@ -154,10 +154,14 @@ def manual(o):
                         quit_asked = now
                         note = "The drone may still be FLYING. Land first, or press ESC again."
                 link.set(sticks(window.held))
+                for _, gap in link.stalls[stalls:]:
+                    stalls += 1
+                    log("stall", seconds=round(gap, 3))
+                    note = f"STALL: nothing sent for {gap * 1000:.0f} ms"
                 frame = video.latest()
                 fresh = frame is not None and now - frame.arrived < 1
                 tags.update(frame)
-                status = (f"link {'OK' if link.alive() else 'NO REPLY'}   "
+                status = (f"link {'OK' if link.alive() else 'NO REPLY'}, {link.late_frames} late   "
                           f"video {'OK' if fresh else 'NONE'}   "
                           f"{describe(tags.fix) if fresh else ''}   {note}")
                 window.draw(frame.image if frame else None, status, HELP)
@@ -167,6 +171,9 @@ def manual(o):
         if recorder:
             recorder.close()
             print(f"Recorded to {recorder.path}")
+        worst = max((gap for _, gap in link.stalls), default=0)
+        print(f"{link.frames_sent} commands sent, {link.late_frames} late, "
+              f"{len(link.stalls)} stalls{f' (worst {worst * 1000:.0f} ms)' if worst else ''}")
 
 
 def replay(o):

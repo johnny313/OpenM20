@@ -33,4 +33,6 @@ Change `m20_fly/types.py` only by agreement. Everything else is private to its o
 - Every phase ends with a passing test and a one-line demo command in its pull request.
 - Commands default to the simulator at `127.0.0.1`. Reaching the real drone always takes
   an explicit `--host 192.168.1.1`.
+- No real flight with this software, including `manual`, until the bench tests in phase 3A of
+  `PLAN.md` are done.
 - Never send "land" when the drone may already be down: it is the same packet as take off.

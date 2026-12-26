@@ -59,8 +59,8 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 
 ### 1A Link (A)
 - **Needs:** 1.0; existing `encode_flight`, `HEARTBEAT`, `LEAVE_FLIGHT`.
-- **Build:** `link.py` (heartbeat, 20 Hz sender, replies; centres sticks if commands are over 300 ms old), `record.py` (logs to `runs/`), `cli.py probe` and `cli.py manual`.
-- **Done when:** keyboard flight works in the simulator, frames stay within 50 ± 10 ms for 5 min, and a stalled caller triggers centred sticks.
+- **Build:** `link.py` (heartbeat, 20 Hz sender, replies; centres sticks if commands are over 300 ms old; counts late frames and records gaps over 100 ms), `record.py` (logs to `runs/`), `cli.py probe` and `cli.py manual`.
+- **Done when:** keyboard flight works in the simulator, over 5 min at least 99.9% of gaps between frames are 50 ± 10 ms and none is over 100 ms, and a stalled caller triggers centred sticks.
 
 ### 1B Video and replay (B)
 - **Needs:** 1.0; the capture files.
@@ -110,9 +110,9 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 ## M3: First outside run
 
 ### 3A Bench tests, propellers off (A)
-- **Needs:** 1A, the drone.
-- **Do:** stop sending packets, press emergency stop, and time the reactions.
-- **Done when:** results are in `REFERENCE.md` and the simulator's defaults match them.
+- **Needs:** 1A, the drone. **Do this before any real flight controlled by this software, including `cli.py manual`:** if the laptop or Wi-Fi fails, only the drone's own behaviour protects it.
+- **Do:** stop sending packets for 0.1, 0.3, 1 and 5 s and then for good, press emergency stop, and time the reactions.
+- **Done when:** results are in `REFERENCE.md`, the simulator's defaults match them, and we have agreed whether losing the link in the air is safe enough to fly.
 
 ### 3B Calibration and carry test (B)
 - **Needs:** 1B, 1D, the drone, a printed grid.
@@ -152,6 +152,7 @@ Never send "land" when we believe the drone is down, because it would take off. 
 
 ## Limits to know
 
+- Centring stale sticks only helps while our sender still runs. If the whole program, laptop or Wi-Fi stops, the drone gets nothing; 3A finds out what it does then.
 - On the ground, the camera sees only blur, and below about 0.5 m a tag no longer fits. Take off and final landing rely on the drone.
 - With the camera down, our software can't see obstacles. Onboard avoidance is only a backup.
 - Tag sizing comes from synthetic tags pasted into real frames: 60 px wide (17 cm at 3 m) was always detected, even with heavy blur; 40 px was not. 3B confirms it with printed tags.

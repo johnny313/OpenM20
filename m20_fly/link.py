@@ -15,6 +15,8 @@ CONTROL_PORT = 7099
 FRAME_EVERY = 0.05
 HEARTBEAT_EVERY = 1.0
 STALE_AFTER = 0.3       # centre the sticks when the caller has been silent this long
+LATE = 0.06             # a gap between frames longer than this is counted
+STALL = 0.1             # and one longer than this is kept in `stalls`
 PRESS = 1.0             # how long a button is held, as in the app
 PRESS_GAP = 1.0         # minimum release before the next press
 
@@ -30,7 +32,8 @@ class Link:
         self.address, self.flight = (host, port), flight
         self.on_packet = on_packet or (lambda outgoing, data, now: None)
         self.last_reply, self.last_reply_time = None, None
-        self.replies = self.frames_sent = self.send_errors = 0
+        self.replies = self.frames_sent = self.send_errors = self.late_frames = 0
+        self.stalls = []        # (time it ended, seconds without a frame)
         self._lock = threading.Lock()
         self._sticks, self._set_time = P.Controls(), float("-inf")
         self._toggle_time = self._stop_time = float("-inf")
@@ -113,6 +116,7 @@ class Link:
 
     def _send_loop(self):
         due = beat_due = time.monotonic()
+        previous = None
         while not self._done.is_set():
             now = time.monotonic()
             if now >= beat_due:
@@ -121,6 +125,11 @@ class Link:
             if self.flight:
                 self._send(b"\x03" + P.encode_flight(P.GL, self.current(now)))
                 self.frames_sent += 1
+                gap = now - previous if previous is not None else 0
+                previous = now
+                self.late_frames += gap > LATE
+                if gap > STALL:
+                    self.stalls.append((now, gap))
             # After a late frame, space the next ones from it instead of catching up.
             due = (due if now - due < 0.005 else now) + FRAME_EVERY
             # The system wakes long sleeps up to 10% late, so finish with short ones.

@@ -593,6 +593,8 @@ def main():
     a.add_argument("--transport", choices=["classic", "native"], default="classic")
     a.add_argument("--variant", choices=[P.TC, P.GL], default=P.TC)
     a.add_argument("--host", default="127.0.0.1", help="address to listen on")
+    a.add_argument("--control-port", type=int, default=7099, help="classic link")
+    a.add_argument("--rtsp-port", type=int, default=7070, help="classic link")
     a.add_argument("--model-id", type=int)
     a.add_argument("--fps", type=float, help="default 13 for classic GL, else 20")
     a.add_argument("--quality", type=int, choices=P.QUALITIES[:-1], default=50)
@@ -610,11 +612,11 @@ def main():
     o = a.parse_args()
     if o.camera == "down" and (o.transport, o.variant) != ("classic", P.GL):
         a.error("--camera down needs --transport classic --variant gl")
-    cfg = Config(o.transport, o.variant, o.host, model_id=o.model_id, fps=o.fps, quality=o.quality,
+    cfg = Config(o.transport, o.variant, o.host, o.control_port, o.rtsp_port, model_id=o.model_id, fps=o.fps, quality=o.quality,
                  loss=o.loss, reorder=o.reorder, seed=o.seed, hud=not o.no_hud,
                  camera=o.camera, spacing=o.spacing,
                  policy=Policy(o.link_loss, gl_one_key=o.gl_one_key, alt_hold=not o.no_alt_hold))
-    where = (f"rtsp://{o.host}:7070/webcam, control UDP 7099" if o.transport == "classic"
+    where = (f"rtsp://{o.host}:{o.rtsp_port}/webcam, control UDP {o.control_port}" if o.transport == "classic"
              else "UDP 8800")
     print(f"[drone] {o.transport}/{o.variant} on {o.host}: {where}", flush=True)
     try:

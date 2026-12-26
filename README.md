@@ -76,8 +76,8 @@ python -m m20_fly.cli replay tests/fixtures/takeoff.pcap # play a recorded fligh
 python -m m20_fly.cli sheets tags.pdf                    # tags to print
 ```
 
-These use the fake drone unless you add `--host 192.168.1.1`. `manual` has not been tried on
-the real drone yet.
+These use the fake drone unless you add `--host 192.168.1.1`. Don't fly the
+real drone with `manual` until the bench tests in phase 3A of [`PLAN.md`](PLAN.md) are done.
 
 ## Tests
 

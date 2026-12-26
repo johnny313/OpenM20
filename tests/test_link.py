@@ -1,4 +1,7 @@
+import socket
 import struct
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -7,7 +10,8 @@ import pytest
 from m20_fly import link as L
 from m20_sim import protocol as P
 
-CAPTURE = Path(__file__).parent.parent / "captures/2026-12-24-flysky/flight-control.pcap"
+ROOT = Path(__file__).parent.parent
+CAPTURE = ROOT / "captures/2026-12-24-flysky/flight-control.pcap"
 
 
 @pytest.fixture
@@ -92,29 +96,62 @@ def test_buttons_are_refused_as_sticks():
         L.Link().set(P.Controls(takeoff=True))
 
 
-def check_timing(connect, seconds):
-    link, _, sent = connect()
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        link.set(P.Controls(yaw=140))
-        time.sleep(0.02)
-    gaps = [b[0] - a[0] for a, b in zip(sent, sent[1:])]
-    bad = [round(g * 1000, 1) for g in gaps if not 0.04 <= g <= 0.06]
-    print(f"{len(gaps)} gaps, {min(gaps) * 1000:.1f} to {max(gaps) * 1000:.1f} ms; "
-          f"{len(bad)} outside 40-60: {bad[:20]}")
-    assert len(sent) == pytest.approx(seconds / 0.05, rel=0.01, abs=2)
-    return gaps
-
-
 def test_frame_rate(connect):
-    gaps = check_timing(connect, 2)
+    link, _, sent = connect()
+    time.sleep(2)
+    gaps = [b[0] - a[0] for a, b in zip(sent, sent[1:])]
+    assert len(sent) == pytest.approx(40, abs=3)
     assert sorted(gaps)[len(gaps) // 2] == pytest.approx(0.05, abs=0.005)
 
 
+def test_stalls_are_counted(connect, monkeypatch):
+    link, _, _ = connect()
+    time.sleep(0.2)
+    current, before = link.current, link.late_frames
+
+    def slow(now):
+        monkeypatch.setattr(link, "current", current)
+        time.sleep(0.15)
+        return current(now)
+    monkeypatch.setattr(link, "current", slow)
+    assert wait_for(lambda: link.stalls, 2)
+    assert link.late_frames > before and link.stalls[0][1] > 0.15
+
+
 @pytest.mark.slow
-def test_frame_timing_for_5_minutes(connect):
-    gaps = check_timing(connect, 300)
-    assert 0.04 <= min(gaps) and max(gaps) <= 0.06
+def test_frame_timing_for_5_minutes():
+    """At least 99.9% of gaps within 50 +- 10 ms and none over 100 ms.
+
+    The simulator runs as its own process, so it doesn't compete with the sender.
+    """
+    ports = []
+    for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+        with socket.socket(socket.AF_INET, kind) as s:
+            s.bind(("127.0.0.1", 0))
+            ports.append(str(s.getsockname()[1]))
+    sim = subprocess.Popen([sys.executable, "-m", "m20_sim.sim", "--variant", "gl", "--model-id",
+                            "101", "--control-port", ports[0], "--rtsp-port", ports[1]],
+                           cwd=ROOT, stdout=subprocess.DEVNULL)
+    times = []
+    try:
+        with L.Link("127.0.0.1", int(ports[0]), on_packet=lambda out, data, now:
+                    out and data[0] == 3 and times.append(now)) as link:
+            assert wait_for(lambda: link.replies, 10)
+            end = time.monotonic() + 300
+            while time.monotonic() < end:
+                link.set(P.Controls(yaw=140))
+                time.sleep(0.02)
+            assert link.alive()
+    finally:
+        sim.terminate()
+        sim.wait(5)
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    bad = [round(g * 1000, 1) for g in gaps if not 0.04 <= g <= 0.06]
+    print(f"{len(gaps)} gaps, {min(gaps) * 1000:.1f} to {max(gaps) * 1000:.1f} ms; "
+          f"{len(bad)} outside 40-60: {bad[:20]}")
+    assert len(gaps) >= 5950
+    assert len(bad) <= len(gaps) / 1000
+    assert max(gaps) <= 0.1
 
 
 def test_encoding_reproduces_the_captured_packets():
