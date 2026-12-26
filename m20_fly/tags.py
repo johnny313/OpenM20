@@ -66,6 +66,10 @@ class TagLocator:
 
     def detect(self, image):
         """Return {tag ID: 4 x 2 corners in pixels} for tags that are on the grid."""
+        return {i: c for i, c in self.detect_all(image).items() if i in self.grid.ids}
+
+    def detect_all(self, image):
+        """Like detect(), for any 36h11 tag."""
         grey = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         corners, ids, _ = self._detector.detectMarkers(grey)
         if ids is None:
@@ -73,7 +77,7 @@ class TagLocator:
         ids = [int(i) for i in np.ravel(ids)]
         # This refinement puts the middle of the first pixel at 0.5; the rest of OpenCV, at 0.
         found = {i: c.reshape(4, 2) - 0.5 for i, c in zip(ids, corners)
-                 if i in self.grid.ids and ids.count(i) == 1}
+                 if ids.count(i) == 1}
         # Corners of a tag cut off by the edge of the picture are guesses.
         far = np.array([grey.shape[1] - 1 - EDGE, grey.shape[0] - 1 - EDGE])
         return {i: c for i, c in found.items()

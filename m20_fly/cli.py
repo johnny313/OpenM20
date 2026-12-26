@@ -4,6 +4,7 @@
     python -m m20_fly.cli manual              fly with the keyboard
     python -m m20_fly.cli replay FILE.pcap    play a recorded flight
     python -m m20_fly.cli sheets tags.pdf     tags to print
+    python -m m20_fly.cli tagtest ...         measure the camera with printed tags (TAGTEST.md)
 
 Commands use the simulator unless you give --host 192.168.1.1, the real drone.
 """
@@ -11,7 +12,9 @@ import argparse
 import math
 import sys
 import time
+from pathlib import Path
 
+from . import tagtest
 from .link import CONTROL_PORT, Link
 from .record import Recorder
 from .replay import Replay
@@ -198,6 +201,56 @@ def sheets(o):
     return 0
 
 
+def tagtest_sheet(o):
+    tagtest.sheet(o.paper).save(o.file, "PDF", resolution=300)
+    print(f"Wrote {o.file}. Print at 100% and check that the big black square is 170 mm wide.")
+    return 0
+
+
+def tagtest_record(o):
+    """Record video of the test page. Sends heartbeats only, which can't move the drone."""
+    recorder = started = None
+
+    def keep(kind):
+        return lambda *packet: started and getattr(recorder, kind)(*packet)
+    window, locator, frame, status = Window("OpenM20 tag test"), TagLocator(), None, ""
+    try:
+        with (Link(o.host, o.control_port, flight=False, on_packet=keep("control")),
+              Video(o.host, o.rtsp_port, on_packet=keep("video")) as video):
+            while True:
+                keys, now = window.pressed(), time.monotonic()
+                if {"escape", "quit"} & set(keys):
+                    print("Stopped. This recording won't be used." if started else "Nothing recorded.")
+                    return 1
+                if "space" in keys and not started and frame is not None:
+                    recorder = Recorder(Path(o.folder))
+                    recorder.event("tagtest", distance=o.distance, moving=o.moving)
+                    started = now
+                if started and now - started > o.seconds:
+                    recorder.event("finished")
+                    print(f"Recorded {o.seconds:.0f} s at {o.distance} m to {recorder.path}")
+                    return 0
+                if video.latest() is not frame:
+                    frame = video.latest()
+                    found = [i for i in locator.detect_all(frame.image) if i in tagtest.MM]
+                    status = "tags found: " + (", ".join(
+                        f"{tagtest.MM[i]} mm" for i in sorted(found)) or "none")
+                left = f"RECORDING, {o.seconds - now + started:.0f} s left" if started else (
+                    "SPACE to record" if frame else f"waiting for video {video.error or ''}")
+                window.draw(frame.image if frame else None, f"{o.distance} m   {left}   {status}",
+                            "Keep the whole page in the picture.   ESC quit")
+                time.sleep(0.015)
+    finally:
+        started = None
+        window.close()
+        if recorder:
+            recorder.close()
+
+
+def tagtest_report(o):
+    return 0 if tagtest.report(o.folder) else 1
+
+
 def main(argv=None):
     a = argparse.ArgumentParser(prog="python -m m20_fly.cli", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -221,6 +274,21 @@ def main(argv=None):
     p.add_argument("file")
     p.add_argument("--paper", choices=["letter", "a4"], default="letter")
     p.set_defaults(run=sheets)
+    p = commands.add_parser("tagtest", help="measure the camera with printed tags")
+    steps = p.add_subparsers(dest="step", required=True)
+    p = steps.add_parser("sheet", help="write the test page as a PDF")
+    p.add_argument("file")
+    p.add_argument("--paper", choices=["letter", "a4"], default="letter")
+    p.set_defaults(run=tagtest_sheet)
+    folder = argparse.ArgumentParser(add_help=False)
+    folder.add_argument("--folder", default="runs/tagtest")
+    p = steps.add_parser("record", parents=[drone, folder], help="record the page at one distance")
+    p.add_argument("--distance", type=float, required=True, help="metres from camera to page")
+    p.add_argument("--moving", action="store_true", help="you will move the camera while recording")
+    p.add_argument("--seconds", type=float, default=10)
+    p.set_defaults(run=tagtest_record)
+    p = steps.add_parser("report", parents=[folder], help="work out the numbers")
+    p.set_defaults(run=tagtest_report)
     o = a.parse_args(argv)
     return o.run(o)
 
