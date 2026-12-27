@@ -603,9 +603,8 @@ the M20 this way.
 
 Not yet measured on a real M20:
 
-- [ ] What it does when packets stop: hover, land or drop. Test without propellers.
-  One real link loss in flight: it came down by itself, landing or drop not known.
-  The battery ran out at about the same time, so the cause is not clear [D]
+- [x] What it does when packets stop: it lands itself, as confirmed by the project owner.
+  Not recorded: how long a gap triggers it, and whether it goes on if the link returns
 - [x] Whether the GL take off/land bit really toggles: it does (section 13)
 - [x] Full contents and timing of its replies on UDP 7099 (section 5)
 - [x] Exact video codec and frame rate (section 6)

@@ -33,7 +33,8 @@ From `captures/2026-12-24-flysky/` unless noted. Unmarked values are solid; *(es
 - **Video:** RTP/JPEG type 65 over UDP, 640x352, 13 fps sent, about 11 fps received complete. Six gaps over 2 s in 14 min, the longest 9.8 s.
 - **Lens:** about 1050 px focal length, 34° wide *(est.)*. From 3 m up it sees about 1.8 x 1.0 m of ground.
 - **Battery:** about 10 min in the air *(est.)*.
-- **Unknown:** behaviour when packets stop, emergency stop in flight, obstacle avoidance, wind limits.
+- **Link drop:** the drone lands itself. How long a gap triggers it is unknown.
+- **Unknown:** emergency stop in flight, obstacle avoidance, wind limits.
 
 ## Shared contracts (phase 1.0)
 
@@ -136,6 +137,11 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 
 ---
 
+### Sparse-tag test (both)
+[`COURSE.md`](COURSE.md) flies automatically before the M2 gate, to learn how far apart the tags can be. Its stages 1 and 2 stand in for 3C's manual flight; a person takes off, lands and can take over at any time. `steer.py` is a small stand-in for 2A and 2B: their code replaces it once it passes `tests/test_steer.py` and flies `tests/test_course.py` at least as well.
+
+---
+
 ## Failsafes (built in 2C, trusted by M3)
 
 | Event | Action |
@@ -147,13 +153,14 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 | Commanded and observed motion disagree for 1 s | `BLOCKED`: centre sticks; land if not clear in 5 s |
 | Outside geofence, sticks at limit 2 s (wind), or 5 min flown | Land |
 | Still flying after a landing attempt | Hand over to the pilot |
+| Link lost, in `course`: no video 1 s, no replies 2.5 s, or nothing sent 0.5 s | Centre the sticks; the pilot must look before pressing the button |
 | Imminent danger | Emergency stop key; probably drops the drone |
 
 Never send "land" when we believe the drone is down, because it would take off. Wait 5 s for visual evidence before pressing the toggle again.
 
 ## Limits to know
 
-- Centring stale sticks only helps while our sender still runs. If the whole program, laptop or Wi-Fi stops, the drone gets nothing; 3A finds out what it does then.
+- Centring stale sticks only helps while our sender still runs. If the whole program, laptop or Wi-Fi stops, the drone lands itself.
 - On the ground, the camera sees only blur, and below about 0.5 m a tag no longer fits. Take off and final landing rely on the drone.
 - With the camera down, our software can't see obstacles. Onboard avoidance is only a backup.
 - Tag sizing comes from synthetic tags pasted into real frames: 60 px wide (17 cm at 3 m) was always detected, even with heavy blur; 40 px was not. 3B confirms it with printed tags.
@@ -167,4 +174,5 @@ Never send "land" when we believe the drone is down, because it would take off. 
 ## Open points
 
 - `m20_sim/client.py` and `m20_sim/flysky.py`, from the client that made the capture, overlap with `m20_fly/link.py` and `video.py`. Agree which link to keep, and move the FlySky remote onto it, before M3 relies on it for takeover.
-- The link can also fail one way: the drone stops hearing us, but its replies still arrive and the video is gone. Replies alone then make the link look alive, the drone may land itself, and a "land" sent for lost video or position could make it take off again. Found by reading the code of the unpublished agent, not reproduced; what a real M20 does when it stops hearing us is unknown until 3A. Add a simulator test that blocks only our commands and the video, and don't treat replies as proof that the drone hears us. Decided for 2C on 2026-12-27: land anyway, with a single press. The risk stays: `test_known_risk_land_can_make_a_self_landed_drone_take_off` shows it in the simulator. Review this after 3A, before any real flight.
+- **Settle before `mission.py` flies for real: what to do when the link or video is lost.** The drone lands itself when it stops hearing us (REFERENCE.md, section 11). `mission.py` then presses "land" once, which was decided on 2026-12-27 before this was known, and that press can make it take off again: `test_known_risk_land_can_make_a_self_landed_drone_take_off`. `course.py` never presses, and holds back the pilot's first press. Replies go on for at least 17 s after our last packet, so they don't prove that the drone hears us.
+- `mission.py`'s "land after 5 s without a position" doesn't suit sparse tags; how unsure the position is would be a better test.
