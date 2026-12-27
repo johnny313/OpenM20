@@ -1,10 +1,13 @@
+import json
 import math
+from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-from m20_fly.tags import Grid, TagLocator, save_sheets
+from m20_fly import tagtest
+from m20_fly.tags import BLUR_SHRINK, Grid, TagLocator, _grow, _search, save_sheets
 from m20_sim.ground import view
 
 
@@ -84,3 +87,44 @@ def test_sheets_are_true_size(tmp_path, monkeypatch):
     assert found[1].ravel().tolist() == [7]
     side = np.linalg.norm(found[0][0][0][0] - found[0][0][0][1])
     assert side / 300 * 25.4 == pytest.approx(170, abs=0.5)
+
+
+def filmed(name):
+    """Real pictures of the tag test page, put back where they were in the frame."""
+    folder = Path(__file__).parent / "fixtures" / "tagtest"
+    sheet = cv2.imread(str(folder / f"{name}.png"), cv2.IMREAD_GRAYSCALE)
+    for f in json.loads((folder / f"{name}.json").read_text())["frames"]:
+        (x, y), (sx, sy, w, h) = f["at"], f["sheet"]
+        cut = sheet[sy:sy + h, sx:sx + w]
+        frame = np.full((352, 640), int(np.median(cut)), np.uint8)
+        frame[y:y + h, x:x + w] = cut
+        yield frame
+
+
+def size(corners):
+    return np.linalg.norm(corners - np.roll(corners, 1, axis=0), axis=1).mean()
+
+
+@pytest.mark.parametrize("name, least", [("moving-b-3ft", 0.8), ("moving-b-6ft", 0.6),
+                                         ("moving-b-9ft", 0.55)])
+def test_finds_tags_blurred_by_motion(name, least):
+    locator, before, sizes, frames = TagLocator(), 0, [], list(filmed(name))
+    for frame in frames:
+        found = locator.detect_all(frame)
+        assert set(found) <= set(tagtest.MM)        # no tag that isn't on the page
+        before += tagtest.MAIN in _search(locator._detector, frame)
+        if tagtest.MAIN in found:
+            sizes.append(size(found[tagtest.MAIN]))
+    assert len(sizes) / len(frames) > least
+    assert len(sizes) > 1.15 * before
+    assert np.percentile(np.abs(sizes / np.median(sizes) - 1), 90) < 0.05
+
+
+@pytest.mark.parametrize("name", ["still-3ft", "still-6ft", "still-9ft"])
+def test_blur_tolerant_search_is_not_biased(name):
+    locator = TagLocator()
+    for frame in filmed(name):
+        precise = _search(locator._detector, frame)[tagtest.MAIN]
+        blurred = _grow(_search(locator._blur_detector, frame)[tagtest.MAIN], BLUR_SHRINK / 2)
+        assert size(blurred) == pytest.approx(size(precise), abs=0.4)
+        assert np.abs(blurred - (precise - 0.5)).max() < 1.5
