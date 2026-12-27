@@ -1,0 +1,157 @@
+"""`cli.py course` over the network against the simulator, flown by key presses."""
+import csv
+import json
+import math
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from m20_fly import cli, course
+from m20_fly.replay import Replay
+from m20_sim import protocol as P
+
+
+@pytest.fixture(autouse=True)
+def no_screen(monkeypatch, tmp_path):
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.chdir(tmp_path)
+
+
+def fly(monkeypatch, d, plan):
+    """Run `course` while plan(tap, hold, free, until, flight) presses keys. Return its log."""
+    problems, flights = [], []
+
+    def until(condition, seconds=10):
+        end = time.monotonic() + seconds
+        while not condition():
+            if time.monotonic() > end:
+                raise AssertionError(f"timed out; drone {d.model.mode} z={d.model.z:.2f}, "
+                                     f"course: {flights[0].note}")
+            time.sleep(0.01)
+
+    def pilot():
+        import pygame
+        code = pygame.key.key_code
+        post = lambda kind, key: pygame.event.post(pygame.event.Event(kind, key=code(key)))
+        hold = lambda key: post(pygame.KEYDOWN, key)
+        free = lambda key: post(pygame.KEYUP, key)
+        tap = lambda key: (hold(key), free(key))
+        try:
+            until(lambda: flights and flights[0].fix is None and d.viewers)
+            tap("space")
+            until(lambda: d.model.mode == "flying")
+            hold("w")
+            until(lambda: d.model.z > 2.9)
+            free("w")
+            time.sleep(1)
+            plan(tap, hold, free, until, flights[0])
+        except AssertionError as e:
+            problems.append(str(e))
+        tap("escape")
+        time.sleep(0.5)
+        tap("escape")
+
+    class Window(cli.Window):
+        def __init__(self, title):
+            super().__init__(title)
+            threading.Thread(target=pilot, daemon=True).start()
+
+    class Kept(course.Course):
+        def __init__(self, *a):
+            super().__init__(*a)
+            flights.append(self)
+    monkeypatch.setattr(cli, "Window", Window)
+    monkeypatch.setattr(cli, "Course", Kept)
+    code = cli.main(["course", "--control-port", str(d.cfg.control_port),
+                     "--rtsp-port", str(d.cfg.rtsp_port)])
+    assert not problems and code == 0
+    run = next(Path("runs").iterdir())
+    assert "Code:" in (run / "notes.md").read_text()
+    return run, [json.loads(x) for x in (run / "events.jsonl").read_text().splitlines()]
+
+
+def strip(drone, **kw):
+    g = course.STRIP
+    return drone(variant=P.GL, model_id=101, camera="down", hud=False, columns=g.columns,
+                 rows=g.rows, spacing=g.spacing, truth="truth.csv", **kw)
+
+
+def test_takeover_and_one_way_link_drop(drone, monkeypatch, capsys):
+    d = strip(drone)
+
+    def plan(tap, hold, free, until, flight):
+        tap("2")
+        until(lambda: flight.stage)
+        until(lambda: not flight.stage, 15)
+        tap("3")
+        until(lambda: flight.stage)
+        time.sleep(1)
+        hold("up")                              # the pilot takes over
+        until(lambda: not flight.stage, 1)
+        until(lambda: d.model.controls.pitch == 173, 1)
+        free("up")
+        tap("3")
+        until(lambda: flight.stage)
+        d._flight = d._video = lambda _: None   # it stops hearing us; replies still arrive
+        until(lambda: d.model.mode == "ground", 12)
+        assert flight.may_have_landed and not flight.stage
+        del d._flight, d._video
+        time.sleep(2)
+        tap("space")
+        time.sleep(2)
+        assert d.model.mode == "ground", "one press made it take off"
+    _, events = fly(monkeypatch, d, plan)
+    names = [e["event"] for e in events]
+    whys = [e["why"] for e in events if e["event"] == "stage end"]
+    assert whys[:2] == ["", "pilot"] and whys[2] in ("no video", "link lost (video)")
+    assert "link lost" in names and "press held back" in names and names.count("toggle") == 1
+    assert course.LOOK.startswith("LINK LOST")
+
+
+@pytest.mark.slow
+def test_the_whole_flight(drone, monkeypatch):
+    """All seven stages, with wind and video delay. The rehearsal for the real flight."""
+    from m20_sim.sim import Policy
+    d = strip(drone, video_delay=0.2, seed=1, policy=Policy(wind=(0.05, 0.05)))
+
+    def plan(tap, hold, free, until, flight):
+        def nudge(axis, less, more, goal):      # as the pilot would, back to the line
+            away = lambda: getattr(d.model, axis) - goal
+            if abs(away()) > 0.3:
+                key = less if away() > 0 else more
+                hold(key)
+                until(lambda: abs(away()) < 0.3)
+                free(key)
+                time.sleep(1)
+
+        for number in range(1, 8):
+            nudge("x", "left", "right", 0)
+            if number < 4:
+                nudge("y", "down", "up", 0)
+            tap(str(number))
+            until(lambda: flight.stage, 3)
+            until(lambda: not flight.stage, 100)
+            print(flight.note)
+        tap("space")
+        until(lambda: d.model.mode == "ground")
+    run, events = fly(monkeypatch, d, plan)
+    ends = [e for e in events if e["event"] == "stage end"]
+    assert [e["stage"] for e in ends] == list(range(1, 8))
+    assert all(e["done"] for e in ends[:6])
+
+    truth = list(csv.DictReader(open("truth.csv")))
+    column = lambda k: np.array([float(r[k]) for r in truth])
+    fixes = [e for e in events if e["event"] == "fix"]
+    when = np.array([e["time"] for e in fixes]) - 0.2           # the video delay
+    wrong = [np.array([e[k] for e in fixes]) - np.interp(when, column("time"), column(k)) for k in "xy"]
+    miss = np.hypot(*wrong)
+    print(f"{len(fixes)} fixes, median error {np.median(miss) * 100:.1f} cm, "
+          f"95% under {np.percentile(miss, 95) * 100:.1f} cm")
+    assert np.median(miss) < 0.06
+    assert ends[0]["time"] - ends[0]["seconds"] > float(truth[0]["time"])
+    assert ends[-1]["time"] < float(truth[-1]["time"])
+    pictures = sum(kind == "jpeg" for _, kind, _ in Replay(run / "packets.pcap").events())
+    assert pictures > 1500 and not math.isnan(miss.max())

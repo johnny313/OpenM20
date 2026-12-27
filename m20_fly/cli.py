@@ -3,6 +3,7 @@
     python -m m20_fly.cli probe               is the drone there?
     python -m m20_fly.cli manual              fly with the keyboard
     python -m m20_fly.cli fly mission.toml    fly a mission by itself (simulator only)
+    python -m m20_fly.cli course              fly the sparse-tag test (COURSE.md)
     python -m m20_fly.cli replay FILE.pcap    play a recorded flight
     python -m m20_fly.cli sheets tags.pdf     tags to print
     python -m m20_fly.cli tagtest ...         measure the camera with printed tags (TAGTEST.md)
@@ -12,12 +13,14 @@ Commands use the simulator unless you give --host 192.168.1.1, the real drone.
 import argparse
 import ipaddress
 import math
+import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
 from . import tagtest
+from .course import LOOK, STAGES, STRIP, Course
 from .estimator import Estimator
 from .flow import Flow
 from .link import CONTROL_PORT, Link
@@ -294,6 +297,98 @@ def fly(o):
         print(f"Recorded to {recorder.path}")
 
 
+COURSE_HELP = ("1-7 start a stage   any flight key takes over   SPACE take off or land   "
+               "X EMERGENCY STOP   ESC quit")
+FLIGHT_KEYS = {"w", "s", "a", "d", "up", "down", "left", "right"}
+
+
+def write_notes(folder, o):
+    """Start notes.md; the rest is filled in by hand."""
+    try:
+        version = subprocess.run(["git", "describe", "--always", "--dirty"], capture_output=True,
+                                 text=True, cwd=Path(__file__).parent, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        version = ""
+    (folder / "notes.md").write_text(
+        f"# Sparse-tag test\n\n- Code: {version or 'unknown'}\n- Drone: {o.host}\n"
+        f"- Tags: {STRIP.columns} x {STRIP.rows}, {STRIP.spacing} m apart\n"
+        "- Wind:\n- Light:\n- Surface:\n- Printed square measured, mm:\n- Anything odd:\n")
+
+
+def course(o):
+    """The sparse-tag test. A person takes off and lands; number keys let the code fly."""
+    recorder = Recorder()
+    write_notes(recorder.path, o)
+    link = Link(o.host, o.control_port, on_packet=recorder.control)
+    video = Video(o.host, o.rtsp_port, on_packet=recorder.video)
+    flight = Course(recorder.event, STRIP)
+    window = Window(f"OpenM20 course: {o.host}")
+    print(COURSE_HELP, *(f"  {n}  {s.name}" for n, s in STAGES.items()), sep="\n", flush=True)
+    said, note, frame, quit_asked, presses, stalls = "", "", None, -9.0, 0, 0
+    began = time.monotonic()
+    try:
+        with link, video:
+            while True:
+                now = time.monotonic()
+                keys = window.pressed()
+                if (FLIGHT_KEYS | {"x"}) & (window.held | set(keys)):
+                    flight.cancel("pilot", now)
+                for key in keys:
+                    if key == "x":
+                        link.emergency_stop()
+                        recorder.event("emergency stop")
+                        note = "EMERGENCY STOP sent"
+                    elif key == "space":
+                        if flight.may_press(now):
+                            ok = link.press_toggle()
+                            presses += ok
+                            recorder.event("toggle", accepted=ok)
+                            note = "take off / land pressed" if ok else "too soon: press ignored"
+                        else:
+                            note = "NOT sent. Is it flying? Look, then press SPACE again within 3 s"
+                    elif key in ("escape", "quit"):
+                        flight.cancel("pilot", now)
+                        if presses % 2 == 0 or now - quit_asked < 3:
+                            return 0
+                        quit_asked = now
+                        note = "The drone may still be FLYING. Land first, or press ESC again."
+                    elif key.isdigit() and int(key) in STAGES and not FLIGHT_KEYS & window.held:
+                        flight.start(int(key), now)
+                        note = ""
+
+                new = video.latest()
+                if new is not None and new is not frame:
+                    frame = new
+                    flight.see(flight.locator.detect(frame.image), frame.captured, time.monotonic())
+                    if flight.fix and flight.fix.time == frame.captured:
+                        f = flight.fix
+                        recorder.event("fix", x=f.x, y=f.y, z=f.z, heading=f.heading, error=f.error,
+                                       tags=f.tag_ids)
+                now = time.monotonic()
+                video_age = now - (frame.arrived if frame else began)
+                if presses:                 # before take off a drop doesn't matter
+                    replied = link.last_reply_time or began
+                    gaps = [gap for _, gap in link.stalls[stalls:]]
+                    flight.watch(video_age, now - replied, max(gaps, default=0), now)
+                stalls = len(link.stalls)
+                link.set(flight.step(now, video_age) or sticks(window.held))
+
+                if flight.note != said:
+                    said = flight.note
+                    print(said, flush=True)
+                fix = flight.fix if video_age < 1 and frame and flight.fix and \
+                    flight.fix.time == frame.captured else None
+                status = (f"{'link OK' if link.alive() else 'NO REPLY'}   "
+                          f"{'video OK' if video_age < 1 else 'NO VIDEO'}   {describe(fix)}")
+                window.draw(frame.image if frame else None, status,
+                            f"{LOOK if flight.may_have_landed else said}   {note}")
+                time.sleep(0.01)
+    finally:
+        window.close()
+        recorder.close()
+        print(f"Recorded to {recorder.path}. Fill in notes.md there, and back the folder up.")
+
+
 def replay(o):
     window = Window(f"OpenM20 replay: {o.file}")
     tags = TagPrinter(grid_of(o))
@@ -398,6 +493,8 @@ def main(argv=None):
     p.add_argument("--video-delay", type=float, default=0.0, help="seconds from camera to arrival")
     p.add_argument("--unattended", action="store_true", help="quit instead of waiting for the pilot")
     p.set_defaults(run=fly)
+    p = commands.add_parser("course", parents=[drone], help="fly the sparse-tag test (COURSE.md)")
+    p.set_defaults(run=course)
     p = commands.add_parser("replay", parents=[grid], help="play a recorded flight")
     p.add_argument("file")
     p.add_argument("--speed", type=float, default=1)
