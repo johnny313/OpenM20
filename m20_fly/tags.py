@@ -19,6 +19,7 @@ CELLS = 8               # black square, in cells; the white margin adds one on e
 MAX_TILT = math.radians(25)
 EDGE = 2                # pixels
 CORNER_NOISE = 0.2      # pixels, the least we assume when estimating the error
+BLUR_SHRINK = 1.13      # pixels by which the blur-tolerant search makes a tag too small
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,15 @@ class TagLocator:
         settings = cv2.aruco.DetectorParameters()
         settings.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_APRILTAG
         self._detector = cv2.aruco.ArucoDetector(DICTIONARY, settings)
+        # Finds many tags blurred by motion that the first one misses, but its corners are
+        # half as precise. Tuned on real footage: tests/fixtures/tagtest/README.md.
+        settings = cv2.aruco.DetectorParameters()
+        settings.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_CONTOUR
+        settings.adaptiveThreshWinSizeMin = 5
+        settings.adaptiveThreshWinSizeMax = 93
+        settings.adaptiveThreshWinSizeStep = 22
+        settings.perspectiveRemovePixelPerCell = 8
+        self._blur_detector = cv2.aruco.ArucoDetector(DICTIONARY, settings)
 
     def detect(self, image):
         """Return {tag ID: 4 x 2 corners in pixels} for tags that are on the grid."""
@@ -71,13 +81,13 @@ class TagLocator:
     def detect_all(self, image):
         """Like detect(), for any 36h11 tag."""
         grey = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        corners, ids, _ = self._detector.detectMarkers(grey)
-        if ids is None:
-            return {}
-        ids = [int(i) for i in np.ravel(ids)]
         # This refinement puts the middle of the first pixel at 0.5; the rest of OpenCV, at 0.
-        found = {i: c.reshape(4, 2) - 0.5 for i, c in zip(ids, corners)
-                 if ids.count(i) == 1}
+        precise = {i: c - 0.5 for i, c in _search(self._detector, grey).items()}
+        blurred = {i: _grow(c, BLUR_SHRINK / 2)
+                   for i, c in _search(self._blur_detector, grey).items()}
+        return self._usable(blurred, grey) | self._usable(precise, grey)
+
+    def _usable(self, found, grey):
         # Corners of a tag cut off by the edge of the picture are guesses.
         far = np.array([grey.shape[1] - 1 - EDGE, grey.shape[0] - 1 - EDGE])
         return {i: c for i, c in found.items()
@@ -122,6 +132,20 @@ class TagLocator:
         front = rotation.T @ (0, -1, 0)
         return PoseFix(time, *map(float, position), math.atan2(front[0], front[1]),
                        tuple(sorted(seen)), _error(turn, shift, slopes, max(rms, CORNER_NOISE)))
+
+
+def _search(detector, grey):
+    """Return {tag ID: 4 x 2 corners}, without IDs that were found twice."""
+    corners, ids, _ = detector.detectMarkers(grey)
+    ids = [] if ids is None else [int(i) for i in np.ravel(ids)]
+    return {i: c.reshape(4, 2) for i, c in zip(ids, corners) if ids.count(i) == 1}
+
+
+def _grow(corners, pixels):
+    """Move every side of the tag outwards by `pixels`."""
+    along = np.roll(corners, -1, axis=0) - corners
+    along /= np.linalg.norm(along, axis=1, keepdims=True)
+    return corners + pixels * (np.roll(along, 1, axis=0) - along)
 
 
 def _error(turn, shift, slopes, noise):
