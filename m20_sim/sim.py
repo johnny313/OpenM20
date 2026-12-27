@@ -645,6 +645,7 @@ def main():
     g.add_argument("--link-loss", choices=["hover", "land", "cut"], default="land")
     g.add_argument("--gl-one-key", choices=["toggle", "takeoff-only"], default="toggle")
     g.add_argument("--no-alt-hold", action="store_true", help="TC: manual throttle")
+    g.add_argument("--speed-scale", type=float, default=1, help="times the usual roll and pitch speed")
     g = a.add_argument_group("harder conditions (repeatable with --seed; classic link)")
     g.add_argument("--wind", type=float, default=0, help="m/s, from a random direction")
     g.add_argument("--gusts", type=float, default=0, help="m/s, 1 sigma")
@@ -662,7 +663,8 @@ def main():
                  camera=o.camera, spacing=o.spacing, columns=o.columns, rows=o.rows, truth=o.truth,
                  conditions=Conditions(o.wind, o.gusts, o.video_delay, o.video_gaps,
                                        o.frame_loss, o.command_loss, o.avoidance),
-                 policy=Policy(o.link_loss, gl_one_key=o.gl_one_key, alt_hold=not o.no_alt_hold))
+                 policy=Policy(o.link_loss, gl_one_key=o.gl_one_key, alt_hold=not o.no_alt_hold,
+                               max_speed=Policy.max_speed * o.speed_scale))
     where = (f"rtsp://{o.host}:{o.rtsp_port}/webcam, control UDP {o.control_port}" if o.transport == "classic"
              else "UDP 8800")
     print(f"[drone] {o.transport}/{o.variant} on {o.host}: {where}", flush=True)
