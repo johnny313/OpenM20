@@ -145,12 +145,13 @@ def test_the_whole_flight(drone, monkeypatch):
     truth = list(csv.DictReader(open("truth.csv")))
     column = lambda k: np.array([float(r[k]) for r in truth])
     fixes = [e for e in events if e["event"] == "fix"]
-    when = np.array([e["time"] for e in fixes]) - 0.2           # the video delay
+    when = np.array([e["time"] - e["age"] for e in fixes]) - 0.2        # the video delay
     wrong = [np.array([e[k] for e in fixes]) - np.interp(when, column("time"), column(k)) for k in "xy"]
     miss = np.hypot(*wrong)
-    print(f"{len(fixes)} fixes, median error {np.median(miss) * 100:.1f} cm, "
-          f"95% under {np.percentile(miss, 95) * 100:.1f} cm")
-    assert np.median(miss) < 0.06
+    several = np.array([len(e["tags"]) > 2 for e in fixes])     # else one row: tilt is a guess
+    print(f"{len(fixes)} fixes, median error {np.median(miss[several]) * 100:.1f} cm with two rows in "
+          f"view ({several.mean():.0%}), {np.median(miss[~several]) * 100:.1f} cm with one")
+    assert np.median(miss[several]) < 0.05 and np.median(miss[~several]) < 0.2
     assert ends[0]["time"] - ends[0]["seconds"] > float(truth[0]["time"])
     assert ends[-1]["time"] < float(truth[-1]["time"])
     pictures = sum(kind == "jpeg" for _, kind, _ in Replay(run / "packets.pcap").events())

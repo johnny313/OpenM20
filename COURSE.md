@@ -72,11 +72,11 @@ Fill in `notes.md` in the run's folder and **back the folder up the same day**; 
 
 | Event | What |
 |---|---|
-| `fix` | position from all tags: the reference |
+| `fix` | position from all tags: the reference. The picture arrived `age` seconds before `time` |
 | `nav` | what the steering believed, its target and its sticks |
 | `found` | how far off it was when a tag reappeared, and after how long |
 | `measured` | speed, lag, delay and drift from stage 2 |
 | `stage`, `stage end` | which rows it could use; whether it finished, or why not |
 
-With only one row in view, a position along the strip is 5 to 17 cm off, so judge errors of
-that size with care. One flight gives a first estimate, not proof of reliability.
+In the simulator these positions are about 3 cm off with two rows in view, but 12 cm with one,
+which is over half the time at 3 m up. Judge errors of that size with care. One flight gives a first estimate, not proof of reliability.

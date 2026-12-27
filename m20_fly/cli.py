@@ -363,7 +363,7 @@ def course(o):
                     if flight.fix and flight.fix.time == frame.captured:
                         f = flight.fix
                         recorder.event("fix", x=f.x, y=f.y, z=f.z, heading=f.heading, error=f.error,
-                                       tags=f.tag_ids)
+                                       tags=f.tag_ids, age=time.monotonic() - f.time)
                 now = time.monotonic()
                 video_age = now - (frame.arrived if frame else began)
                 if presses:                 # before take off a drop doesn't matter
