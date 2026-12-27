@@ -46,8 +46,8 @@ class Grid:
 
 @dataclass(frozen=True)
 class Camera:
-    """Lens model. The focal length is an estimate until M3 calibrates it."""
-    focal: float = 1050.0
+    """Lens model. The focal length was measured with TAGTEST.md; lens distortion wasn't."""
+    focal: float = 973.0
     width: int = 640
     height: int = 352
     distortion: tuple = (0.0, 0.0, 0.0, 0.0, 0.0)

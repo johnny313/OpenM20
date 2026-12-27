@@ -651,5 +651,5 @@ From the 2026-12-24 flight, altitude hold on. [P]
 | Replies | go on every 0.1 s for at least 17 s after our last packet, so they don't show that it hears us (2026-12-27) |
 | Height | responds after about 0.2 s, plus 0.45 s build-up *(est.)* |
 | Roll and pitch | about 0.8 s to peak *(est.)* |
-| Lens | about 1050 px focal length, 34° wide *(est.)* |
+| Lens | 973 px focal length, 36° wide (tag test, 2026-12-26; distortion not measured) |
 | Battery | about 10 min in the air *(est.)* |
