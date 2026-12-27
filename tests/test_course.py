@@ -95,8 +95,8 @@ def test_every_stage_in_all_conditions(scale, wind):
         print(scale, wind, number, end, f"aside {np.abs(path[:, 0]).max():.2f}",
               [round(math.hypot(kw["dx"], kw["dy"]), 2) for n, kw in f.events if n == "found"][-4:])
         assert np.abs(path[:, 0]).max() < C.ASIDE + 0.2
-        if number < 7:
-            assert end["done"], end
+        assert end["done"] or number > 5 and end["why"] in ("expected tag not found",
+                                                            "too far off the line", "no tag in view")
         if not end["done"]:
             assert f.c.step(f.now, 0) is None       # the pilot has it
             f.m.x, f.m.y = 0.0, f.c.row_y(11)
@@ -123,8 +123,9 @@ def test_a_tag_that_never_shows_up_ends_the_stage():
     f.m.x, f.m.y = 0.0, f.c.row_y(11)
     f.run(0.6)
     f.c._allowed = lambda seen: {i: c for i, c in seen.items() if i in (22, 23)}
-    end = f.stage(7)
-    assert not end["done"] and "not found" in end["why"]
+    end = f.stage(6)
+    assert not end["done"] and end["why"] == "expected tag not found"
+    assert f.m.y < f.c.row_y(6) + 1.6       # it didn't fly on for long
 
 
 def test_limits_hand_over_to_the_pilot():

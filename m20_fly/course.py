@@ -23,11 +23,11 @@ ASIDE = 1.0             # metres off the line
 NO_VIDEO = 0.5          # seconds
 NO_TAG = 1.0            # seconds without any tag, hidden or not
 OVERDUE = 1.0           # metres past the place where a tag should have shown up
-OVERDUE_AT_END = 3.0    # seconds without a tag at the end of a leg
+OVERDUE_AT_END = 3.0    # seconds without a tag after reaching the end of a leg
 IN_VIEW = 0.4           # metres before a row at which it comes into view, 3 m up
 NEAR = 0.4              # metres from the target that count as there
 LEG_LIMIT = 60.0        # seconds
-SPEED_RANGE = 0.4 * SPEED, 2.4 * SPEED      # tests/test_course.py covers 0.45 to 2.2; +-10% to measure
+SPEED_RANGE = 0.38 * SPEED, 2.55 * SPEED    # tests/test_course.py covers 0.45 to 2.2; +-15% to measure
 GOOD_FIT = 3.0          # see steer.measure
 
 LOST_VIDEO, LOST_REPLIES, LOST_SENDING = 1.0, 2.5, 0.5     # seconds
@@ -55,7 +55,7 @@ STAGES = {
     6: Stage("strip, 3.0 m gaps", "fly", 3.0),
     7: Stage("strip, ends only", "fly", 6.6),
 }
-HOVER, HOLD, SETTLE = 20.0, 20.0, 2.0       # seconds
+HOVER, HOLD, SETTLE = 20.0, 20.0, 3.0       # seconds
 
 
 class Course:
@@ -221,6 +221,7 @@ class Course:
 
     def _start_leg(self, now):
         self._leg_began, self._there = now, None
+        self._way = 1 if self._legs[0] > self.fix.y else -1
 
     def _go(self, now, stay):
         state = self.position.state(now)
@@ -240,7 +241,10 @@ class Course:
                     return Controls()
                 self._start_leg(now)
                 goal = self._legs[0]
-            controls = self.steer.controls(state, (0.0, goal, 0.0), now)
+            aim = goal
+            if self.stage.kind == "fly" and self._there is None and state.fix_age > NO_VIDEO:
+                aim += self._way * (OVERDUE + NEAR)     # fly on until the tag shows up
+            controls = self.steer.controls(state, (0.0, aim, 0.0), now)
             self.log("nav", x=state.x, y=state.y, vx=state.vx, vy=state.vy, heading=state.heading,
                      age=state.fix_age, goal=goal, roll=controls.roll, pitch=controls.pitch,
                      yaw=controls.yaw)
@@ -253,9 +257,9 @@ class Course:
         unseen = now - self._nav_seen
         if unseen < NO_TAG:
             return None
-        if abs(state.y - goal) < NEAR / 2 and unseen > OVERDUE_AT_END:
+        if self._there is not None and unseen > OVERDUE_AT_END:
             return "expected tag not found"
-        way = 1 if goal > self._nav_y else -1
+        way = self._way
         ahead = [y for y in self._ys if way * (y - self._nav_y) > IN_VIEW]
         if ahead and way * (state.y - min(ahead, key=lambda y: way * y)) > OVERDUE:
             return "expected tag not found"

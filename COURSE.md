@@ -19,7 +19,7 @@ most of them, while all of them count for the safety limits and for judging the 
 
 A stage ends with the sticks centred and "You have control" if video stops for 0.5 s, no tag
 is seen for 1 s, height leaves 2 to 4 m, the drone is over 1 m off the line, or an expected
-tag doesn't show up. Failing stages 6 and 7 is a result, not a fault.
+tag hasn't shown up 1 m past where it should be. Failing stages 6 and 7 is a result, not a fault.
 
 ## If it says LINK LOST
 

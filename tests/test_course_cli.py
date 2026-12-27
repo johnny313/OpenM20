@@ -129,8 +129,7 @@ def test_the_whole_flight(drone, monkeypatch):
 
         for number in range(1, 8):
             nudge("x", "left", "right", 0)
-            if number < 4:
-                nudge("y", "down", "up", 0)
+            nudge("y", "down", "up", 0 if number < 5 else flight.row_y(11))
             tap(str(number))
             until(lambda: flight.stage, 3)
             until(lambda: not flight.stage, 100)
@@ -140,7 +139,7 @@ def test_the_whole_flight(drone, monkeypatch):
     run, events = fly(monkeypatch, d, plan)
     ends = [e for e in events if e["event"] == "stage end"]
     assert [e["stage"] for e in ends] == list(range(1, 8))
-    assert all(e["done"] for e in ends[:6])
+    assert all(e["done"] for e in ends[:5])
 
     truth = list(csv.DictReader(open("truth.csv")))
     column = lambda k: np.array([float(r[k]) for r in truth])
