@@ -4,6 +4,9 @@ The `TAGTEST.md` page filmed with the real drone on 2026-12-26, indoors, propell
 Only the page is kept, cut out of the decoded greyscale frames without further loss. The full
 recordings show a home and people, so they are not published.
 
+The pictures are in `pictures.tar.xz`. The tests read it directly; to look at them, run
+`tar -xJf pictures.tar.xz -C some/folder`.
+
 | Files | What |
 |---|---|
 | `still-*` | drone propped up, every tenth frame |

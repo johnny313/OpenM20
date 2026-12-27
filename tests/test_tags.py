@@ -1,5 +1,6 @@
 import json
 import math
+import tarfile
 from pathlib import Path
 
 import cv2
@@ -91,9 +92,10 @@ def test_sheets_are_true_size(tmp_path, monkeypatch):
 
 def filmed(name):
     """Real pictures of the tag test page, put back where they were in the frame."""
-    folder = Path(__file__).parent / "fixtures" / "tagtest"
-    sheet = cv2.imread(str(folder / f"{name}.png"), cv2.IMREAD_GRAYSCALE)
-    for f in json.loads((folder / f"{name}.json").read_text())["frames"]:
+    with tarfile.open(Path(__file__).parent / "fixtures/tagtest/pictures.tar.xz") as tar:
+        png, info = (tar.extractfile(f"{name}.{kind}").read() for kind in ("png", "json"))
+    sheet = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE)
+    for f in json.loads(info)["frames"]:
         (x, y), (sx, sy, w, h) = f["at"], f["sheet"]
         cut = sheet[sy:sy + h, sx:sx + w]
         frame = np.full((352, 640), int(np.median(cut)), np.uint8)
