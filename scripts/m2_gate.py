@@ -8,7 +8,7 @@ Conditions: 300 ms old video, 10% of pictures and of commands lost, light wind, 
 flight's video gaps. A run passes if it finishes the mission, or if it lands safely because the
 video was gone for over 5 s, as the failsafe table asks. The gate passes if at least 18 of 20 runs
 pass, and every run ends safely by the simulator's own account. Leaving the geofence is unsafe,
-except by drifting up to 5 m beyond it after the video was lost for good.
+also when drifting without video.
 """
 import argparse
 import json
@@ -26,7 +26,6 @@ from m20_fly.mission import CONFIG, LOST, Plan
 from m20_fly.replay import Replay
 from m20_sim.score import read, score
 
-CLEAR = 5.0         # metres beyond the geofence that must be clear, for landing without video
 ROOT = Path(__file__).resolve().parent.parent
 CONDITIONS = ["--video-delay", "0.3", "--frame-loss", "0.1", "--command-loss", "0.1",
               "--wind", "0.3", "--gusts", "0.1", "--video-gaps"]
@@ -80,10 +79,9 @@ def judge(seed, folder):
         seconds, micros = struct.unpack("<II", f.read(32)[24:])
     gap = longest_gap(recording, last["time"] - seconds - micros / 1e6)
     blind = landing == "no position or video" and gap > LOST
-    lost = last["time"] - gap if blind else float("inf")
     fence = Plan.load().fence
     beyond = lambda t: max(max(low - t[a], t[a] - high) for a, (low, high) in zip("xyz", fence))
-    outside = any(beyond(t) > (CLEAR if t["time"] > lost else 0.3) for t in truth)
+    outside = any(beyond(t) > 0.3 for t in truth)
     sender = next(e for e in events if e["event"] == "sender")
     problems = [text for text, bad in (
         ("still in the air", truth[-1]["mode"] != "ground"),
