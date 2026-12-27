@@ -42,6 +42,25 @@ def test_replay(capsys):
     assert "Played 5.0 s" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("host", ["192.168.1.1", "10.0.0.5", "drone.local"])
+def test_fly_refuses_a_real_drone(host, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "Link", None)          # it would fail if it got that far
+    assert cli.main(["fly", "--host", host]) == 1
+    assert "only works in the simulator" in capsys.readouterr().err
+
+
+def test_fly_a_short_mission(drone, capsys, tmp_path):
+    from m20_sim.conditions import Conditions
+    d = drone(variant=P.GL, model_id=101, camera="down", seed=1, conditions=Conditions(video_delay=0.3))
+    text = cli.Path(cli.MISSION).read_text()
+    parts = text.split("[[waypoints]]")
+    (tmp_path / "short.toml").write_text(parts[0] + "[[waypoints]]" + parts[2])
+    code = cli.main(["fly", "short.toml", "--unattended", "--video-delay", "0.3", *ports(d)])
+    assert code == 0 and d.model.mode == "ground", capsys.readouterr().out
+    assert math.dist((d.model.x, d.model.y), (1, 0.5)) < 0.3
+    assert sum("take off (" in e for e in d.model.events) == 1
+
+
 def test_manual_flight_with_tag_positions(drone, capsys):
     d = drone(transport="classic", variant=P.GL, model_id=101, camera="down", spacing=0.5)
     m, truth, problems = d.model, [], []

@@ -52,7 +52,7 @@ class Replay(NewestFrame):
         """Yield (seconds, kind, value).
 
         "controls": a Controls we sent. "reply": bytes from the drone.
-        "jpeg": (JPEG bytes, arrival time of its first packet).
+        "jpeg": (JPEG bytes, when it was taken, apart from the video delay).
         """
         self.assembler = Assembler()
         for when, source, dest, data in read_udp(self.path):

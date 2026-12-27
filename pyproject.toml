@@ -20,6 +20,10 @@ dev = ["pytest>=8"]
 [tool.setuptools]
 packages = ["m20_fly", "m20_sim"]
 
+[tool.setuptools.package-data]
+m20_fly = ["*.toml"]
+m20_sim = ["*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-m 'not slow'"

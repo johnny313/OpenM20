@@ -1,0 +1,41 @@
+# How the drone answers its sticks, and how hard to steer it. Read by control.py.
+#
+# Per axis:
+#   gain   speed per stick unit away from 128 (m/s; deg/s for yaw)
+#   delay  seconds before a new stick value has any effect
+#   tau    seconds to build up 63% of the new speed after that
+#   limit  most stick units away from 128
+#
+# Yaw is measured on the real M20. The other gains, delays and taus are the SIMULATOR's
+# invented ones: don't fly the real drone with them. Phase 3C measures the real values.
+
+speed = 0.5             # m/s, the most we ask for, all directions together
+turn = 45.0             # deg/s, the most we ask for
+position_gain = 0.5     # m/s asked for per metre of error
+velocity_gain = 2.0     # m/s^2 asked for per m/s of error; at least 4 x position_gain
+heading_gain = 1.0      # deg/s asked for per degree of error
+turn_gain = 4.0         # deg/s^2 asked for per deg/s of error; at least 4 x heading_gain
+
+[roll]
+gain = 0.02362          # 3 m/s at full stick
+delay = 0.0
+tau = 0.4
+limit = 45
+
+[pitch]
+gain = 0.02362
+delay = 0.0
+tau = 0.4
+limit = 45
+
+[throttle]
+gain = 0.00787          # 1 m/s at full stick
+delay = 0.0             # the real drone: about 0.2 (estimate)
+tau = 0.4               # the real drone: about 0.45 (estimate)
+limit = 80
+
+[yaw]
+gain = 1.05
+delay = 0.1
+tau = 0.25
+limit = 60

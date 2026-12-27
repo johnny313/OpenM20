@@ -24,8 +24,8 @@ python -m pytest -q tests -m slow
 
 | Developer A: drone and control | Developer B: vision and position | Shared |
 |---|---|---|
-| `m20_fly/link.py`, `record.py` | `m20_fly/video.py`, `replay.py`, `tags.py` | `m20_fly/types.py`, `cli.py` |
-| `m20_sim/sim.py`, `protocol.py` | `m20_sim/ground.py` | `PLAN.md`, `REFERENCE.md` |
+| `m20_fly/link.py`, `record.py`, `control.py`, `mission.py` | `m20_fly/video.py`, `replay.py`, `tags.py`, `flow.py`, `estimator.py` | `m20_fly/types.py`, `cli.py` |
+| `m20_sim/sim.py`, `protocol.py` | `m20_sim/ground.py`, `conditions.py`, `score.py` | `PLAN.md`, `REFERENCE.md` |
 
 Change `m20_fly/types.py` only by agreement. Everything else is private to its owner.
 

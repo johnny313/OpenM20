@@ -142,7 +142,8 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 |---|---|
 | Any pilot input | Manual control immediately |
 | No position for 0.5 s | Centre the sticks |
-| No position for 5 s, or no tag 10 s after take off | Land |
+| No position (or no video) for 5 s, or no tag 10 s after take off | Land |
+| No reply for 2.5 s: link lost | Land: press once, never again, then hand over to the pilot |
 | Commanded and observed motion disagree for 1 s | `BLOCKED`: centre sticks; land if not clear in 5 s |
 | Outside geofence, sticks at limit 2 s (wind), or 5 min flown | Land |
 | Still flying after a landing attempt | Hand over to the pilot |
@@ -166,5 +167,4 @@ Never send "land" when we believe the drone is down, because it would take off. 
 ## Open points
 
 - `m20_sim/client.py` and `m20_sim/flysky.py`, from the client that made the capture, overlap with `m20_fly/link.py` and `video.py`. Agree which link to keep, and move the FlySky remote onto it, before M3 relies on it for takeover.
-- The failsafe table has no row for a lost link. If the drone lands itself after losing the link, a later "land" would make it take off again. Settle this before 2C.
-- The link can also fail one way: the drone stops hearing us, but its replies still arrive and the video is gone. Replies alone then make the link look alive, the drone may land itself, and a "land" sent for lost video or position could make it take off again. Found by reading the code of the unpublished agent, not reproduced; what a real M20 does when it stops hearing us is unknown until 3A. Add a simulator test that blocks only our commands and the video, and don't treat replies as proof that the drone hears us. Settle this before 2C too.
+- The link can also fail one way: the drone stops hearing us, but its replies still arrive and the video is gone. Replies alone then make the link look alive, the drone may land itself, and a "land" sent for lost video or position could make it take off again. Found by reading the code of the unpublished agent, not reproduced; what a real M20 does when it stops hearing us is unknown until 3A. Add a simulator test that blocks only our commands and the video, and don't treat replies as proof that the drone hears us. Decided for 2C on 2026-12-27: land anyway, with a single press. The risk stays: `test_known_risk_land_can_make_a_self_landed_drone_take_off` shows it in the simulator. Review this after 3A, before any real flight.
