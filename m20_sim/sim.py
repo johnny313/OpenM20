@@ -10,6 +10,7 @@ is INVENTED.
 import argparse
 import asyncio
 import io
+import json
 import math
 import random
 import struct
@@ -20,6 +21,7 @@ from dataclasses import dataclass, field
 from PIL import Image, ImageDraw
 
 from . import protocol as P
+from .conditions import Conditions, Weather
 
 W, H = 640, 360             # native link and TC
 M20_SIZE = 640, 352         # the tested M20
@@ -53,8 +55,9 @@ class Policy:
 class FlightModel:
     """Very simple quadcopter. x is east, y is north, z is up, in metres."""
 
-    def __init__(self, policy=None, measured=False):
+    def __init__(self, policy=None, measured=False, weather=None):
         self.policy, self.measured = policy or Policy(), measured
+        self.weather = weather or Weather()
         self.pressed = 0.0          # time of the last accepted take off or land
         self.motors = False
         self.yaw_speed = 0.0        # deg/s
@@ -115,6 +118,7 @@ class FlightModel:
 
     def step(self, dt, now):
         p, c = self.policy, self.controls
+        self.weather.step(dt, now)
         if self.last_command is not None and now - self.last_command > p.link_timeout:
             self.link_lost("control link lost", now)
             c = self.controls
@@ -142,6 +146,9 @@ class FlightModel:
             tx, ty = fwd * math.sin(r) + right * math.cos(r), fwd * math.cos(r) - right * math.sin(r)
         else:
             tx = ty = 0.0
+        if self.weather.avoiding:
+            tx = ty = 0.0
+        tx, ty = tx + self.weather.wind[0], ty + self.weather.wind[1]
         k = min(1.0, dt * 2.5)
         self.vx += (tx - self.vx) * k
         self.vy += (ty - self.vy) * k
@@ -237,6 +244,8 @@ class Config:
     camera: str = "forward"     # forward | down (over a tag grid; classic GL only)
     spacing: float = 0.75       # metres between tags
     policy: Policy = field(default_factory=Policy)
+    conditions: Conditions = field(default_factory=Conditions)
+    truth: str = None           # file for the true position, for m20_sim/score.py
 
     def __post_init__(self):
         if self.camera == "down" and not self.measured:
@@ -273,7 +282,9 @@ class _Udp(asyncio.DatagramProtocol):
 class FakeDrone:
     def __init__(self, config=None):
         self.cfg = config or Config()
-        self.model = FlightModel(self.cfg.policy, self.cfg.measured)
+        self.weather = Weather(self.cfg.conditions, self.cfg.seed)
+        self.model = FlightModel(self.cfg.policy, self.cfg.measured, self.weather)
+        self.late_steps = 0     # over 50 ms, so the computer is too busy
         self.rng = random.Random(self.cfg.seed)
         self.frames, self.rejected, self.log = 0, 0, []
         self.ready = asyncio.Event()
@@ -282,6 +293,7 @@ class FakeDrone:
 
     async def run(self):
         loop, c = asyncio.get_running_loop(), self.cfg
+        truth = open(c.truth, "w", buffering=1) if c.truth else None
         self.loop, server, udp = loop, None, None
         try:
             if c.transport == "classic":
@@ -299,7 +311,14 @@ class FakeDrone:
             tick = last = frame_due = time.monotonic()
             while True:
                 now = time.monotonic()
+                self.late_steps += now - last > 0.05
                 self.model.step(min(0.1, now - last), now)
+                if truth:
+                    m = self.model
+                    truth.write(json.dumps({
+                        "time": round(time.time(), 4), "x": round(m.x, 4), "y": round(m.y, 4),
+                        "z": round(m.z, 4), "heading": round(math.radians(m.yaw), 4), "mode": m.mode,
+                        "late_steps": self.late_steps}) + "\n")
                 last = now
                 self._replies(now)
                 if now >= frame_due:
@@ -308,6 +327,8 @@ class FakeDrone:
                 tick = max(tick + 0.01, now)
                 await asyncio.sleep(max(0, tick - time.monotonic()))
         finally:
+            if truth:
+                truth.close()
             if udp:
                 udp.close()
             if server:
@@ -345,10 +366,18 @@ class FakeDrone:
             self.frames += 1
             buf = io.BytesIO()
             extra = {"restart_marker_rows": 1} if self.cfg.measured else {}
+            if self.weather.loses_frame(now):
+                return
             self._picture().save(
                 buf, "JPEG", quality=self.cfg.quality, subsampling=2, **extra)
-            for v in list(self.viewers):
-                v.send(buf.getvalue(), now)
+
+            def send(jpeg=buf.getvalue()):
+                for v in list(self.viewers):
+                    v.send(jpeg, now)
+            if self.cfg.conditions.video_delay:
+                self.loop.call_later(self.cfg.conditions.video_delay, send)
+            else:
+                send()
 
     def _picture(self):
         m = self.model
@@ -364,6 +393,8 @@ class FakeDrone:
 
     # -- classic --
     def _control(self, data, addr):
+        if self.weather.loses_command():
+            return
         if data == P.HEARTBEAT:
             if self.cfg.measured:       # the real M20 replies on its own clock
                 self.peer, self.heard = addr, time.monotonic()
@@ -379,8 +410,8 @@ class FakeDrone:
             self.rejected += 1
 
     def _replies(self, now):
-        # Assumption: replies stop 5 s after the last heartbeat.
-        if self.peer and now - self.heard < 5 and now >= self.next_reply:
+        # The real one went on for at least 17 s after our last packet; 30 is an assumption.
+        if self.peer and now - self.heard < 30 and now >= self.next_reply:
             self.udp.sendto(bytes([self.cfg.model_id, 2]) + M20_REPLY, self.peer)
             self.next_reply = now + self.rng.uniform(*Measured.reply_every)
 
@@ -609,12 +640,23 @@ def main():
     g.add_argument("--link-loss", choices=["hover", "land", "cut"], default="land")
     g.add_argument("--gl-one-key", choices=["toggle", "takeoff-only"], default="toggle")
     g.add_argument("--no-alt-hold", action="store_true", help="TC: manual throttle")
+    g = a.add_argument_group("harder conditions (repeatable with --seed; classic link)")
+    g.add_argument("--wind", type=float, default=0, help="m/s, from a random direction")
+    g.add_argument("--gusts", type=float, default=0, help="m/s, 1 sigma")
+    g.add_argument("--video-delay", type=float, default=0, help="seconds")
+    g.add_argument("--video-gaps", action="store_true", help="the real flight's video gaps")
+    g.add_argument("--frame-loss", type=float, default=0, help="0..1, whole pictures")
+    g.add_argument("--command-loss", type=float, default=0, help="0..1, packets to the drone")
+    g.add_argument("--avoidance", action="store_true", help="sometimes ignores roll and pitch")
+    g.add_argument("--truth", help="write the true position to this file")
     o = a.parse_args()
     if o.camera == "down" and (o.transport, o.variant) != ("classic", P.GL):
         a.error("--camera down needs --transport classic --variant gl")
     cfg = Config(o.transport, o.variant, o.host, o.control_port, o.rtsp_port, model_id=o.model_id, fps=o.fps, quality=o.quality,
                  loss=o.loss, reorder=o.reorder, seed=o.seed, hud=not o.no_hud,
-                 camera=o.camera, spacing=o.spacing,
+                 camera=o.camera, spacing=o.spacing, truth=o.truth,
+                 conditions=Conditions(o.wind, o.gusts, o.video_delay, o.video_gaps,
+                                       o.frame_loss, o.command_loss, o.avoidance),
                  policy=Policy(o.link_loss, gl_one_key=o.gl_one_key, alt_hold=not o.no_alt_hold))
     where = (f"rtsp://{o.host}:{o.rtsp_port}/webcam, control UDP {o.control_port}" if o.transport == "classic"
              else "UDP 8800")

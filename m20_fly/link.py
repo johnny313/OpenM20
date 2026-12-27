@@ -38,6 +38,7 @@ class Link:
         self._sticks, self._set_time = P.Controls(), float("-inf")
         self._toggle_time = self._stop_time = float("-inf")
         self._done, self._threads = threading.Event(), []
+        self._silent = False
 
     def __enter__(self):
         self.start()
@@ -99,6 +100,10 @@ class Link:
                 return replace(sticks, takeoff=True)
             return sticks
 
+    def cut(self, silent=True):
+        """Send nothing at all, as if the link broke, but keep listening. For bench tests."""
+        self._silent = silent
+
     def alive(self, within=2.5):
         """True if a reply came recently. Gaps up to 2 s are normal."""
         return (self.last_reply_time is not None
@@ -106,6 +111,8 @@ class Link:
 
     # -- threads --
     def _send(self, data):
+        if self._silent:
+            return
         now = time.monotonic()
         try:
             self._sock.sendto(data, self.address)

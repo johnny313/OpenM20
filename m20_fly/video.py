@@ -9,6 +9,7 @@ import socket
 import struct
 import threading
 import time
+from collections import deque
 from functools import lru_cache
 
 import cv2
@@ -54,6 +55,35 @@ class _Partial:
         self.header = None
 
 
+class StampClock:
+    """Turns the camera's own time stamps into our time.
+
+    On the real M20 stamps are a steady 77 ms apart, while pictures arrive up to 0.9 s late and
+    in bunches. The least delayed picture of the last seconds shows how the two clocks relate.
+    """
+    WINDOW = 20.0           # seconds; after some video gaps the stamps are up to 0.2 s off
+    JUMP = 2.0              # a bigger change means that the camera's clock restarted
+
+    def __init__(self):
+        self._last, self._offsets = None, deque()       # (arrival, offset), offsets rising
+
+    def time(self, stamp, arrived):
+        """When the picture was taken, on our clock, apart from the smallest delay."""
+        if self._last is not None:                      # stamps wrap around at 32 bits
+            stamp = self._last + (stamp - self._last + 2 ** 31) % 2 ** 32 - 2 ** 31
+        offset = arrived - stamp / 90000
+        if self._offsets and abs(offset - self._offsets[0][1]) > self.JUMP:
+            self._offsets.clear()
+        if self._last is None or stamp > self._last or not self._offsets:
+            self._last = stamp
+        while self._offsets and self._offsets[-1][1] >= offset:
+            self._offsets.pop()
+        self._offsets.append((arrived, offset))
+        while self._offsets[0][0] < arrived - self.WINDOW:
+            self._offsets.popleft()
+        return stamp / 90000 + self._offsets[0][1]
+
+
 class Assembler:
     """Feed RTP packets in; get a complete JPEG back when its last piece arrives.
 
@@ -63,9 +93,10 @@ class Assembler:
     def __init__(self):
         self.complete = self.incomplete = self.rejected = 0
         self._open = {}         # (source, timestamp) -> _Partial, oldest first
+        self._clock, self._source = StampClock(), None
 
     def add(self, packet, now):
-        """Return (jpeg, arrival time of its first packet), or None."""
+        """Return (jpeg, when it was taken), or None. The time leaves out the video delay."""
         if len(packet) < 20 or packet[0] >> 6 != 2 or packet[1] & 0x7F != 26:
             return None
         last, stamp, source = packet[1] >> 7, *struct.unpack_from(">II", packet, 4)
@@ -111,7 +142,9 @@ class Assembler:
             return None
         del self._open[key]
         self.complete += 1
-        return jpeg_header(*frame.header) + body, frame.first
+        if source != self._source:
+            self._clock, self._source = StampClock(), source
+        return jpeg_header(*frame.header) + body, self._clock.time(stamp, frame.first)
 
 
 class NewestFrame:
@@ -146,7 +179,7 @@ class NewestFrame:
 class Video(NewestFrame):
     """Live video from the drone or simulator. Reconnects by itself.
 
-    `delay` is the camera-to-arrival time. It is unknown until M3 measures it.
+    `delay` is the camera-to-arrival time when nothing holds a picture up. It is unknown until M3 measures it.
     `on_packet(data, time)` sees every RTP packet.
     """
 

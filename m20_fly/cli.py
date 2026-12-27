@@ -2,6 +2,7 @@
 
     python -m m20_fly.cli probe               is the drone there?
     python -m m20_fly.cli manual              fly with the keyboard
+    python -m m20_fly.cli fly mission.toml    fly a mission by itself (simulator only)
     python -m m20_fly.cli replay FILE.pcap    play a recorded flight
     python -m m20_fly.cli sheets tags.pdf     tags to print
     python -m m20_fly.cli tagtest ...         measure the camera with printed tags (TAGTEST.md)
@@ -9,13 +10,19 @@
 Commands use the simulator unless you give --host 192.168.1.1, the real drone.
 """
 import argparse
+import ipaddress
 import math
 import sys
+import threading
 import time
 from pathlib import Path
 
 from . import tagtest
+from .estimator import Estimator
+from .flow import Flow
 from .link import CONTROL_PORT, Link
+from .mission import CONFIG as MISSION
+from .mission import Mission, Phase, Plan
 from .record import Recorder
 from .replay import Replay
 from .tags import Grid, TagLocator, save_sheets
@@ -176,6 +183,113 @@ def manual(o):
               f"{len(link.stalls)} stalls{f' (worst {worst * 1000:.0f} ms)' if worst else ''}")
 
 
+class Vision:
+    """Feeds every new picture to the estimator from its own thread, so it can't delay the sticks."""
+
+    def __init__(self, video, grid, estimator):
+        self.video, self.estimator, self.fix, self.error = video, estimator, None, None
+        self.locator, self.flow = TagLocator(grid), Flow()
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="vision", daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._done.set()
+        self._thread.join(5)
+
+    def _run(self):
+        frame = None
+        try:
+            while not self._done.is_set():
+                new = self.video.wait(0.2, newer_than=frame)
+                if new is None:
+                    continue
+                frame = new
+                motion, self.fix = self.flow.update(frame), self.locator.locate(frame)
+                if motion:
+                    self.estimator.add_motion(motion)
+                if self.fix:
+                    self.estimator.add_fix(self.fix, time.monotonic())
+        except Exception as e:          # without positions the mission lands
+            self.error = repr(e)
+            print(f"Vision stopped: {self.error}", file=sys.stderr, flush=True)
+
+
+def fly(o):
+    """Fly a mission. Return 0 if it finished, 2 if a failsafe or the pilot ended it."""
+    try:
+        local = o.host == "localhost" or ipaddress.ip_address(o.host).is_loopback
+    except ValueError:
+        local = False
+    if not local:
+        print("fly only works in the simulator until the bench tests and calibration (3A to 3C in "
+              "PLAN.md) are done: the stick gains are the simulator's.", file=sys.stderr)
+        return 1
+    plan, estimator, recorder = Plan.load(o.file), Estimator(), Recorder()
+    link = Link(o.host, o.control_port, on_packet=recorder.control)
+    video = Video(o.host, o.rtsp_port, delay=o.video_delay, on_packet=recorder.video)
+
+    def press():
+        ok = link.press_toggle()
+        if ok:
+            recorder.event("toggle")
+        return ok
+    mission = Mission(plan, press, link.emergency_stop)
+    window = Window(f"OpenM20 mission: {o.host}")
+    print(f"{HELP}\nAny flying key takes over for good.", flush=True)
+    logged, ended, quit_asked, finished = 0, None, -9.0, False
+    try:
+        with link, video, Vision(video, plan.grid, estimator) as vision:
+            due = time.monotonic()
+            while True:
+                now, pilot, stop = time.monotonic(), None, False
+                for key in window.pressed():
+                    if key == "x":
+                        stop = True
+                    elif key == "space":
+                        if mission.phase == Phase.MANUAL:
+                            press()
+                        pilot = sticks(window.held)
+                    elif key in ("escape", "quit"):
+                        if mission.phase in (Phase.READY, Phase.LANDED) or now - quit_asked < 3:
+                            return 0 if finished else 2
+                        quit_asked = now
+                        print("The drone may still be FLYING. Press ESC again to quit anyway.", flush=True)
+                if window.held & {"w", "a", "s", "d", "up", "down", "left", "right"}:
+                    pilot = sticks(window.held)
+                state = estimator.state(now)
+                heard = link.last_reply_time
+                controls = mission.step(now, state, now - heard if heard else math.inf, pilot, stop,
+                                        estimator.drift)
+                link.set(controls)
+                estimator.sent(now, controls)
+                if state:
+                    recorder.event("state", **{k: round(float(v), 4) for k, v in vars(state).items()
+                                               if k != "time"})
+                for when, phase, why in mission.log[logged:]:
+                    logged += 1
+                    recorder.event("phase", phase=phase, why=why)
+                    print(f"{phase}{': ' + why if why else ''}", flush=True)
+                    finished |= why == "mission complete"
+                if mission.done:
+                    ended = ended or now
+                    if mission.phase == Phase.LANDED or (o.unattended and now - ended > 3):
+                        return 0 if finished and mission.phase == Phase.LANDED else 2
+                frame = video.latest()
+                where = (f"x={state.x:+.2f} y={state.y:+.2f} z={state.z:.2f}" if state else "no position")
+                window.draw(frame.image if frame else None, f"{mission.phase}  {mission.reason}  {where}", HELP)
+                due = max(due + 0.05, time.monotonic())
+                time.sleep(max(0, due - time.monotonic()))
+    finally:
+        recorder.event("sender", late=link.late_frames, stalls=len(link.stalls), sent=link.frames_sent)
+        window.close()
+        recorder.close()
+        print(f"Recorded to {recorder.path}")
+
+
 def replay(o):
     window = Window(f"OpenM20 replay: {o.file}")
     tags = TagPrinter(Grid(spacing=o.spacing))
@@ -273,6 +387,11 @@ def main(argv=None):
     p = commands.add_parser("manual", parents=[drone, grid], help="fly with the keyboard")
     p.add_argument("--no-record", action="store_true", help="don't write to runs/")
     p.set_defaults(run=manual)
+    p = commands.add_parser("fly", parents=[drone], help="fly a mission by itself (simulator only)")
+    p.add_argument("file", nargs="?", default=str(MISSION), help="default: the example mission")
+    p.add_argument("--video-delay", type=float, default=0.0, help="seconds from camera to arrival")
+    p.add_argument("--unattended", action="store_true", help="quit instead of waiting for the pilot")
+    p.set_defaults(run=fly)
     p = commands.add_parser("replay", parents=[grid], help="play a recorded flight")
     p.add_argument("file")
     p.add_argument("--speed", type=float, default=1)

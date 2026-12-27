@@ -9,7 +9,7 @@ import pytest
 from m20_fly.link import Link
 from m20_fly.record import Recorder
 from m20_fly.replay import Replay, read_udp
-from m20_fly.video import Assembler, Video
+from m20_fly.video import Assembler, StampClock, Video
 from m20_sim import protocol as P
 
 ROOT = Path(__file__).parent.parent
@@ -51,6 +51,16 @@ def test_a_late_frame_is_recovered_but_not_shown():
     assert len(frames) == 7
     shown = [r._publish(jpeg, first, first) for jpeg, first in frames]
     assert shown[5] is not None and shown[6] is None
+
+
+def test_capture_times_are_even_though_arrivals_are_not():
+    late = [0.0, 0.3, 0.25, 0.02, 0.6, 0.55, 0.5, 0.0, 0.1, 0.0] * 10
+    clock, first = StampClock(), 2 ** 32 - 3000             # the stamps wrap around on the way
+    times = [clock.time((first + i * 6930) % 2 ** 32, 50 + i * 0.077 + d) for i, d in enumerate(late)]
+    assert times == pytest.approx([50 + i * 0.077 for i in range(len(late))], abs=1e-3)
+    # The camera restarts, and its stamps with it.
+    assert clock.time(5, 70.0) == pytest.approx(70.0)
+    assert clock.time(6935, 70.4) == pytest.approx(70.077, abs=1e-3)
 
 
 def test_junk_packets_are_ignored():
