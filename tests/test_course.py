@@ -9,6 +9,7 @@ from m20_fly.steer import SPEED
 from m20_fly.tags import EDGE, TagLocator
 from m20_fly.types import Controls
 from m20_sim import protocol as P
+from m20_sim.conditions import Weather
 from m20_sim.sim import FlightModel, Policy
 
 GRID = C.STRIP
@@ -28,11 +29,18 @@ def tags_seen(m, rng, locator):
     return out
 
 
+def steady(wind):
+    """Weather with this wind (x, y), instead of one from a random direction."""
+    w = Weather()
+    w._mean = wind
+    return w
+
+
 class Flight:
     """The simulated drone, 3 m up, with a Course flying it."""
 
-    def __init__(self, scale=1.0, wind=(0, 0), delay=0.0, y=0.0, seed=1, **parts):
-        self.m = FlightModel(Policy(max_speed=3 * scale, wind=wind), measured=True)
+    def __init__(self, scale=1.0, wind=(0, 0), delay=0.0, y=0.0, seed=1, weather=None, **parts):
+        self.m = FlightModel(Policy(max_speed=3 * scale), True, weather or steady(wind))
         self.m.mode, self.m.z, self.m.y = "flying", 3.0, y
         self.now, self.delay, self.rng = 100.0, delay, np.random.default_rng(seed)
         self.events, self.pictures, self.track = [], [], []
@@ -47,7 +55,7 @@ class Flight:
         while self.now < end and (self.c.stage or not was):
             self.now += 0.01
             self.tick += 1
-            if self.tick % 8 == 0 and self.seeing:
+            if self.tick % 8 == 0 and self.seeing and not self.m.weather.loses_frame(self.now):
                 self.pictures.append((self.now, tags_seen(self.m, self.rng, self.c.locator)))
             while self.pictures and self.pictures[0][0] <= self.now - self.delay:
                 _, seen = self.pictures.pop(0)
@@ -56,7 +64,8 @@ class Flight:
             if self.tick % 5 == 0:
                 controls = self.c.step(self.now, self.now - self.frame_at) or Controls()
                 assert not (controls.takeoff or controls.land or controls.stop)
-                self.m.command(P.GL, controls, self.now)
+                if not self.m.weather.loses_command():
+                    self.m.command(P.GL, controls, self.now)
             self.m.step(0.01, self.now)
             self.track.append((self.m.x, self.m.y, self.c.stage))
 

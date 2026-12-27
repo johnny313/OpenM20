@@ -1,5 +1,4 @@
 """`cli.py course` over the network against the simulator, flown by key presses."""
-import csv
 import json
 import math
 import threading
@@ -76,7 +75,7 @@ def fly(monkeypatch, d, plan):
 def strip(drone, **kw):
     g = course.STRIP
     return drone(variant=P.GL, model_id=101, camera="down", hud=False, columns=g.columns,
-                 rows=g.rows, spacing=g.spacing, truth="truth.csv", **kw)
+                 rows=g.rows, spacing=g.spacing, truth="truth.jsonl", **kw)
 
 
 def test_takeover_and_one_way_link_drop(drone, monkeypatch, capsys):
@@ -114,8 +113,8 @@ def test_takeover_and_one_way_link_drop(drone, monkeypatch, capsys):
 @pytest.mark.slow
 def test_the_whole_flight(drone, monkeypatch):
     """All seven stages, with wind and video delay. The rehearsal for the real flight."""
-    from m20_sim.sim import Policy
-    d = strip(drone, video_delay=0.2, seed=1, policy=Policy(wind=(0.05, 0.05)))
+    from m20_sim.conditions import Conditions
+    d = strip(drone, seed=1, conditions=Conditions(wind=0.07, video_delay=0.2))
 
     def plan(tap, hold, free, until, flight):
         def nudge(axis, less, more, goal):      # as the pilot would, back to the line
@@ -142,8 +141,8 @@ def test_the_whole_flight(drone, monkeypatch):
     assert ends[0]["done"] or ends[0]["why"] == "too far off the line"      # drifted, uncorrected
     assert all(e["done"] for e in ends[1:5])
 
-    truth = list(csv.DictReader(open("truth.csv")))
-    column = lambda k: np.array([float(r[k]) for r in truth])
+    truth = [json.loads(line) for line in Path("truth.jsonl").read_text().splitlines()[:-1]]
+    column = lambda k: np.array([r[k] for r in truth])
     fixes = [e for e in events if e["event"] == "fix"]
     when = np.array([e["time"] - e["age"] for e in fixes]) - 0.2        # the video delay
     wrong = [np.array([e[k] for e in fixes]) - np.interp(when, column("time"), column(k)) for k in "xy"]
@@ -152,7 +151,7 @@ def test_the_whole_flight(drone, monkeypatch):
     print(f"{len(fixes)} fixes, median error {np.median(miss[several]) * 100:.1f} cm with two rows in "
           f"view ({several.mean():.0%}), {np.median(miss[~several]) * 100:.1f} cm with one")
     assert np.median(miss[several]) < 0.05 and np.median(miss[~several]) < 0.2
-    assert ends[0]["time"] - ends[0]["seconds"] > float(truth[0]["time"])
-    assert ends[-1]["time"] < float(truth[-1]["time"])
+    assert ends[0]["time"] - ends[0]["seconds"] > truth[0]["time"]
+    assert ends[-1]["time"] < truth[-1]["time"]
     pictures = sum(kind == "jpeg" for _, kind, _ in Replay(run / "packets.pcap").events())
     assert pictures > 1500 and not math.isnan(miss.max())

@@ -40,11 +40,11 @@ pauses in normal flight, so expect a false warning now and then.
 
 ```bash
 python -m m20_sim.sim --transport classic --variant gl --model-id 101 --camera down \
-    --columns 2 --rows 12 --spacing 0.6 --video-delay 0.2 --wind 0.05 0.05 --truth truth.csv
+    --columns 2 --rows 12 --spacing 0.6 --video-delay 0.2 --wind 0.07 --truth truth.jsonl
 python -m m20_fly.cli course        # in a second terminal
 ```
 
-Afterwards move `truth.csv`, the simulator's true position, into the new folder in `runs/`.
+Afterwards move `truth.jsonl`, the simulator's true position, into the new folder in `runs/`.
 
 ## With the drone
 
