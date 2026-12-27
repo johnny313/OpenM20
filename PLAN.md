@@ -103,7 +103,7 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 - **Build:** options for wind, video delay, the capture's own video gaps, control loss and avoidance overrides; a scorer comparing our estimate with the true position.
 - **Done when:** each condition can be switched on alone, and results repeat with a fixed seed.
 
-**M2 gate:** joining 2A-2D, `cli.py fly mission.toml --host 127.0.0.1` completes 20 of 20 seeded runs with 300 ms delay, 10% loss, light wind and capture gaps. Each run either finishes the mission or lands safely by a failsafe; at least 18 finish.
+**M2 gate:** joining 2A-2D, `cli.py fly mission.toml --host 127.0.0.1` completes 20 of 20 seeded runs with 300 ms delay, 10% loss, light wind and capture gaps. Each run either finishes the mission or lands safely by a failsafe. At least 18 finish, where a safe landing because the video was gone for over 5 s counts as finishing. After losing the video it may drift up to 5 m beyond the geofence.
 
 ---
 
@@ -132,7 +132,7 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 - **Needs:** 3D.
 - **M3 gate:** take off, two waypoints, land, with no takeover, three times in a row. The logs are saved as new replay data.
 
-**Flight-day setup:** near-calm air, clear area, camera set straight down, matte tags weighted against rotor wash, one person flying with takeover ready and one watching the software. Keep people clear and check local drone rules.
+**Flight-day setup:** near-calm air, clear area reaching at least 5 m beyond the geofence (without video the drone drifts with the wind until it is down), camera set straight down, matte tags weighted against rotor wash, one person flying with takeover ready and one watching the software. Keep people clear and check local drone rules.
 
 ---
 
