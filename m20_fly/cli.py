@@ -91,6 +91,10 @@ def sticks(held, tilt=45, turn=60, climb=60):
                     throttle=axis("w", "s", climb), yaw=axis("d", "a", turn))
 
 
+def grid_of(o):
+    return Grid(o.columns, o.rows, spacing=o.spacing)
+
+
 class TagPrinter:
     """Locates each new frame and prints the result twice a second."""
 
@@ -136,7 +140,7 @@ def manual(o):
     link = Link(o.host, o.control_port, on_packet=recorder and recorder.control)
     video = Video(o.host, o.rtsp_port, on_packet=recorder and recorder.video)
     log = lambda name, **kw: recorder and recorder.event(name, **kw)
-    tags = TagPrinter(Grid(spacing=o.spacing), lambda f: log("fix", x=f.x, y=f.y, z=f.z,
+    tags = TagPrinter(grid_of(o), lambda f: log("fix", x=f.x, y=f.y, z=f.z,
                                                            heading=f.heading, error=f.error))
     window = Window(f"OpenM20 manual: {o.host}")
     print(HELP, flush=True)
@@ -292,7 +296,7 @@ def fly(o):
 
 def replay(o):
     window = Window(f"OpenM20 replay: {o.file}")
-    tags = TagPrinter(Grid(spacing=o.spacing))
+    tags = TagPrinter(grid_of(o))
     try:
         with Replay(o.file, speed=o.speed) as r:
             while not r.finished.is_set():
@@ -316,7 +320,7 @@ def replay(o):
 
 
 def sheets(o):
-    grid = Grid(spacing=o.spacing)
+    grid = grid_of(o)
     save_sheets(o.file, grid, o.paper)
     print(f"Wrote {len(grid.ids)} tags to {o.file}, for a grid {o.spacing} m apart")
     return 0
@@ -381,6 +385,8 @@ def main(argv=None):
     drone.add_argument("--control-port", type=int, default=CONTROL_PORT)
     drone.add_argument("--rtsp-port", type=int, default=RTSP_PORT)
     grid.add_argument("--spacing", type=float, default=Grid().spacing, help="metres between tags")
+    grid.add_argument("--columns", type=int, default=Grid().columns, help="tags across")
+    grid.add_argument("--rows", type=int, default=Grid().rows, help="tags along")
     p = commands.add_parser("probe", parents=[drone], help="is the drone there?")
     p.add_argument("--seconds", type=float, default=4)
     p.set_defaults(run=probe)

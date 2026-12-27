@@ -1,10 +1,14 @@
 """The simulator's classic GL mode against values measured from the real M20."""
+import json
 import socket
 import statistics
 import time
 
+import numpy as np
 import pytest
 
+from m20_fly.tags import Grid, TagLocator
+from m20_fly.types import Frame
 from m20_sim import protocol as P
 from m20_sim.sim import FlightModel
 
@@ -77,3 +81,17 @@ def test_other_modes_keep_their_reply(drone):
         s.settimeout(1)
         s.sendto(P.HEARTBEAT, ("127.0.0.1", d.cfg.control_port))
         assert s.recv(100) == bytes([20, 0, 1])
+
+
+def test_truth_file_and_grid_shape(drone, tmp_path):
+    path = tmp_path / "truth.jsonl"
+    d = drone(variant=P.GL, model_id=101, camera="down", columns=2, rows=12, spacing=0.6,
+              truth=str(path))
+    d.model.x, d.model.z, d.model.yaw, d.model.mode = 0.1, 3.0, 5.0, "flying"
+    time.sleep(0.5)
+    image = np.array(d._picture())[..., ::-1]
+    fix = TagLocator(Grid(2, 12, spacing=0.6)).locate(Frame(image, 0, 0))
+    truth = json.loads(path.read_text().splitlines()[-2])
+    assert truth["time"] == pytest.approx(time.time(), abs=0.3) and truth["mode"] == "flying"
+    assert (fix.x, fix.y, fix.z) == pytest.approx((truth["x"], truth["y"], truth["z"]), abs=0.05)
+    assert fix.heading == pytest.approx(truth["heading"], abs=0.02)
