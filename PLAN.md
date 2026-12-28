@@ -147,7 +147,7 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 | Event | Action |
 |---|---|
 | Any pilot input | Manual control immediately |
-| No position for 0.5 s | Centre the sticks |
+| No position for 0.5 s | Stop, and hold against the learned wind by the estimate alone; land if it leaves the geofence |
 | No position (or no video) for 5 s, or no tag 10 s after take off | Land |
 | No reply for 2.5 s: link lost | Centre the sticks and hand over to the pilot; never press, because it may have landed itself |
 | Commanded and observed motion disagree for 1 s | `BLOCKED`: centre sticks; land if not clear in 5 s |

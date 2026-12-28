@@ -9,7 +9,7 @@ still be flying after that, or the link is lost, it hands over to the pilot inst
 """
 import math
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 
@@ -23,7 +23,7 @@ from .types import Controls
 CONFIG = Path(__file__).with_name("mission.toml")
 
 TAKEOFF_TIME = 3.0      # from the press until we steer
-STALE = 0.5             # no position this long: centre the sticks
+STALE = 0.5             # no position this long: stop and hold by the estimate alone
 LOST = 5.0              # no position (so also no video) this long: land
 CLIMB_TIME = 2.5        # without a position after take off, climb this long to find a tag,
 CLIMB = Controls(throttle=208)          # quickly, before the wind carries it off: 0.6 m/s
@@ -143,12 +143,19 @@ class Mission:
                     return self._start_landing(now, "no tag after take off")
                 if flown < TAKEOFF_TIME + CLIMB_TIME:
                     return CLIMB        # too low to see a whole tag from most places
-            else:
+                self._forget()
+                return Controls()
+            if self.phase != Phase.LOST:
                 self._go(Phase.LOST, now, "no position")
-                if age > LOST:
-                    return self._start_landing(now, "no position or video")
-            self._forget()
-            return Controls()
+                self._forget()
+                self._stay = Target(state.x, state.y, state.z, state.heading)
+            if age > LOST:
+                return self._start_landing(now, "no position or video")
+            if not self.plan.inside(state):
+                return self._start_landing(now, "drifting out of the geofence without a position")
+            # The estimate goes on from the sticks and the learned wind. Centred sticks would let the
+            # wind carry the drone off: 1.7 m in one gate run. Height is left to the drone.
+            return replace(self.control.update(state, self._stay, self._drift), throttle=CENTER)
         if not self.plan.inside(state):
             return self._start_landing(now, "outside the geofence")
         if self.phase in (Phase.ACQUIRE, Phase.LOST):
@@ -243,7 +250,9 @@ class Mission:
         elif now - self._landing >= LAND_TIME:
             if age <= STALE and state.z > DOWN:
                 self._go(Phase.MANUAL, now, "still flying after landing: pilot, take over")
-            elif self.reason in ("no position or video", "no tag after take off"):
+            elif self.reason in (
+                    "no position or video", "no tag after take off",
+                    "drifting out of the geofence without a position"):
                 self._go(Phase.MANUAL, now, "can't see whether it landed: pilot, take over")
             else:
                 self._go(Phase.LANDED, now)
