@@ -58,7 +58,9 @@ First, **propellers off**:
 Then fly: near-calm air, clear flat ground, people kept back, local rules checked, camera
 straight down. One person flies and one watches.
 
-1. `python -m m20_fly.cli course --host 192.168.1.1`
+1. Keep the laptop lid open: a sleeping laptop drops the link. On a Mac, prevent idle sleep with
+   `caffeinate -di python -m m20_fly.cli course --host 192.168.1.1`; elsewhere leave out
+   `caffeinate -di`.
 2. SPACE to take off, W to climb to about 3 m, line up over the middle, facing tags 0 and 1.
 3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tags 22
    and 23, where stage 4 ends. Go on only if the last stage looked controlled, and land if
