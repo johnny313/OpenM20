@@ -17,8 +17,12 @@ most of them, while all of them count for the safety limits and for judging the 
 | 6 | Same | every 3.0 m |
 | 7 | Same | only the ends, 6.6 m apart |
 
-A stage ends with the sticks centred and "You have control" if video stops for 0.5 s, no tag
-is seen for 1 s, height leaves 2 to 4 m, the drone is over 1 m off the line, or an expected
+Between tags the code follows the ground in the picture, so it notices gusts. The pages of
+ignored tags are masked out, or tracking would get help that bare ground doesn't give. Fly over
+something with texture, such as grass or gravel; a plain, smooth floor may not work.
+
+A stage ends with the sticks centred and "You have control" if video stops for 1 s, no tag
+is seen for 1.5 s, height leaves 2 to 4 m, the drone is over 1 m off the line, or an expected
 tag hasn't shown up 1 m past where it should be. Failing stages 6 and 7 is a result, not a fault.
 
 ## If it says LINK LOST
@@ -76,9 +80,9 @@ Fill in `notes.md` in the run's folder and **back the folder up the same day**; 
 |---|---|
 | `fix` | position from all tags: the reference. The picture arrived `age` seconds before `time` |
 | `nav` | what the steering believed, its target and its sticks |
-| `found` | how far off it was when a tag reappeared, and after how long |
+| `found` | how far off it was when a tag reappeared, and after how long. `blind_dx`, `blind_dy`: the same without ground tracking |
 | `measured` | speed, lag, delay and drift from stage 2 |
 | `stage`, `stage end` | which rows it could use; whether it finished, or why not |
 
-In the simulator these positions are about 3 cm off with two rows in view, but 12 cm with one,
-which is over half the time at 3 m up. Judge errors of that size with care. One flight gives a first estimate, not proof of reliability.
+In the simulator these positions are about 3 cm off with two rows in view and 7 cm with one,
+so judge errors of that size with care. One flight gives a first estimate, not proof of reliability.

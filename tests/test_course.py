@@ -1,14 +1,17 @@
 """The sparse-tag test flown against the simulator's flight model, faster than real time."""
 import math
 
+import cv2
 import numpy as np
 import pytest
 
 from m20_fly import course as C
-from m20_fly.steer import SPEED
-from m20_fly.tags import EDGE, TagLocator
+from m20_fly.flow import Flow, Motion
+from m20_fly.steer import SPEED, Steering
+from m20_fly.tags import EDGE, Grid, TagLocator
 from m20_fly.types import Controls
 from m20_sim import protocol as P
+from m20_sim.ground import view
 from m20_sim.conditions import Weather
 from m20_sim.sim import FlightModel, Policy
 
@@ -29,6 +32,25 @@ def tags_seen(m, rng, locator):
     return out
 
 
+class Tracker:
+    """Ground tracking without pictures, so that tests are quick: true motion plus noise."""
+    NOISE = 0.0025          # metres per metre of height, from picture to picture
+
+    def __init__(self):
+        self.old, self.rng = None, np.random.default_rng(3)
+
+    def update(self, frame, hide=()):
+        (x, y, z, yaw), time, old = frame.image, frame.captured, self.old
+        self.old = x, y, z, yaw, time
+        if old is None or time - old[4] > 0.5:
+            return None
+        dx, dy, r = x - old[0], y - old[1], math.radians(old[3])
+        noise = self.rng.normal(0, self.NOISE, 2)
+        return Motion(old[4], time, (dx * math.cos(r) - dy * math.sin(r)) / z + noise[0],
+                      (dx * math.sin(r) + dy * math.cos(r)) / z + noise[1], z / old[2] - 1,
+                      math.radians(yaw - old[3]))
+
+
 def steady(wind):
     """Weather with this wind (x, y), instead of one from a random direction."""
     w = Weather()
@@ -39,14 +61,14 @@ def steady(wind):
 class Flight:
     """The simulated drone, 3 m up, with a Course flying it."""
 
-    def __init__(self, scale=1.0, wind=(0, 0), delay=0.0, y=0.0, seed=1, weather=None, **parts):
+    def __init__(self, scale=1.0, wind=(0, 0), delay=0.0, y=0.0, seed=1, weather=None, flow=Tracker, **parts):
         self.m = FlightModel(Policy(max_speed=3 * scale), True, weather or steady(wind))
         self.m.mode, self.m.z, self.m.y = "flying", 3.0, y
         self.now, self.delay, self.rng = 100.0, delay, np.random.default_rng(seed)
         self.events, self.pictures, self.track = [], [], []
         self.seeing, self.blind_y, self.tick = True, None, 0
         self.frame_at = self.now
-        self.c = C.Course(lambda name, **kw: self.events.append((name, kw)), **parts)
+        self.c = C.Course(lambda name, **kw: self.events.append((name, kw)), flow=flow, **parts)
         self.run(0.6)
 
     def run(self, seconds):
@@ -56,10 +78,11 @@ class Flight:
             self.now += 0.01
             self.tick += 1
             if self.tick % 8 == 0 and self.seeing and not self.m.weather.loses_frame(self.now):
-                self.pictures.append((self.now, tags_seen(self.m, self.rng, self.c.locator)))
+                self.pictures.append((self.now, tags_seen(self.m, self.rng, self.c.locator),
+                                      self.picture()))
             while self.pictures and self.pictures[0][0] <= self.now - self.delay:
-                _, seen = self.pictures.pop(0)
-                self.c.see(seen, self.now, self.now)    # the delay is unknown to the software
+                _, seen, image = self.pictures.pop(0)
+                self.c.see(seen, self.now, self.now, image)    # the delay is unknown to the software
                 self.frame_at = self.now
             if self.tick % 5 == 0:
                 controls = self.c.step(self.now, self.now - self.frame_at) or Controls()
@@ -68,6 +91,9 @@ class Flight:
                     self.m.command(P.GL, controls, self.now)
             self.m.step(0.01, self.now)
             self.track.append((self.m.x, self.m.y, self.c.stage))
+
+    def picture(self):
+        return self.m.x, self.m.y, self.m.z, self.m.yaw
 
     def stage(self, number, seconds=200):
         assert self.c.start(number, self.now), self.c.note
@@ -115,16 +141,61 @@ def test_every_stage_in_all_conditions(scale, wind):
 def test_hidden_tags_never_reach_the_steering():
     used = []
 
-    class Spy(C.Position):
-        def fix(self, f):
+    class Spy(Steering):
+        def fix(self, f, now):
             used.append(f.tag_ids)
-            super().fix(f)
-    f = ready(position=Spy)
+            super().fix(f, now)
+    f = ready(steering=Spy)
     f.m.x, f.m.y = 0.0, f.c.row_y(11)
     f.run(0.6)
     used.clear()
     assert f.stage(7)["done"]
     assert {i for ids in used for i in ids} == {0, 1, 22, 23}
+
+
+@pytest.mark.parametrize("x, y, yaw", [(0, -2.9, 0), (0.35, -1.2, 0.1), (-0.5, 0.8, -0.2), (0.1, 2.0, 0)])
+def test_hidden_pages_are_not_tracked(x, y, yaw):
+    """Tracking must see bare ground where a hidden tag lies, even one cut off by the edge."""
+    kept = []
+
+    class Spy(Flow):
+        def update(self, frame, hide=()):
+            out = super().update(frame, hide)
+            kept.append(self._hidden)
+            return out
+    c = C.Course(flow=Spy)
+    c.speed, c.lag, c.delay = SPEED, 0.4, 0.0
+    image = view(x, y, 3.0, yaw, grid=GRID)
+    begin = view(0, GRID.centre(22)[1], 3.0, 0.0, grid=GRID)
+    c.see(c.locator.detect(begin), 0, 0, begin)
+    assert c.start(7, 0), c.note
+    c.see(c.locator.detect(image), 0.1, 0.1, image)
+    visible = np.zeros((352, 640), bool)        # every pixel that a hidden tag's sheet changes
+    bare = view(x, y, 3.0, yaw, grid=Grid(1, 1, size=0.17, spacing=0.6), camera=c.locator.camera)
+    different = np.abs(image.astype(int) - bare).max(axis=2) > 30
+    near_ends = c.locator.camera.matrix @ np.array([[math.cos(yaw), -math.sin(yaw), 0],
+                                                    [-math.sin(yaw), -math.cos(yaw), 0], [0, 0, -1.0]])
+    for tag in (0, 1, 22, 23, "middle"):        # those may be tracked; the bare picture has one too
+        px, py = (0, 0) if tag == "middle" else GRID.centre(tag)
+        p = near_ends @ (px - x, py - y, -3.0)
+        column, row = p[:2] / p[2]
+        cv2.circle(visible_mask := visible.astype(np.uint8), (round(column), round(row)), 50, 1, -1)
+        visible |= visible_mask.astype(bool)
+    different &= ~visible
+    assert different.sum() > 500                # there was something to hide
+    assert not (kept[-1][different] > 0).any()
+
+
+def test_no_tracking_when_the_hidden_pages_cannot_be_placed():
+    c = C.Course(flow=Tracker)
+    c.speed, c.lag, c.delay = SPEED, 0.4, 0.0
+    begin = view(0, GRID.centre(22)[1], 3.0, 0.0, grid=GRID)
+    c.see(c.locator.detect(begin), 0, 0, (0, 0, 3, 0))
+    assert c.start(7, 0)
+    c.see(c.locator.detect(begin), 0.1, 0.1, (0, 0, 3, 0))
+    before = c.flow
+    c.see({}, 0.2, 0.2, (0, 0, 3, 0))
+    assert c.flow is not before and c.flow.old is None
 
 
 def test_a_tag_that_never_shows_up_ends_the_stage():

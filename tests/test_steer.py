@@ -1,18 +1,15 @@
-"""What any position estimator and any controller must do, whoever wrote them.
-
-To check a replacement (PLAN.md phases 2A and 2B), add it to POSITIONS or STEERS, wrapped
-if needed so it is built and called the same way.
-"""
+"""What the sparse-tag test needs from its steering. Add any other version to KINDS."""
 import math
 
 import numpy as np
 import pytest
 
 from m20_fly import steer as S
+from m20_fly.control import wrap
+from m20_fly.flow import Motion
 from m20_fly.types import Controls, PoseFix, State
 
-POSITIONS = [S.Position]
-STEERS = [S.Steer]
+KINDS = [S.Steering]
 SPEED = S.SPEED
 
 
@@ -20,8 +17,8 @@ def fix(t, x=0.0, y=0.0, heading=0.0, error=0.03):
     return PoseFix(t, x, y, 3.0, heading, (0, 1), error)
 
 
-def at(x=0.0, y=0.0, heading=0.0, vx=0.0, vy=0.0):
-    return State(0.0, x, y, 3.0, vx, vy, 0.0, heading, 0.1)
+def at(x=0.0, y=0.0, heading=0.0, vx=0.0, vy=0.0, time=0.0):
+    return State(time, x, y, 3.0, vx, vy, 0.0, heading, 0.1)
 
 
 def drive(p, controls, start, seconds, fixes=None):
@@ -31,11 +28,11 @@ def drive(p, controls, start, seconds, fixes=None):
         if i % 5 == 0:
             p.sent(controls, t)
         if fixes and i % 8 == 0:
-            p.fix(fix(t, *fixes(t)))
+            p.fix(fix(t, *fixes(t)), t)
     return start + seconds
 
 
-@pytest.mark.parametrize("new", POSITIONS)
+@pytest.mark.parametrize("new", KINDS)
 class TestPosition:
     def test_nothing_before_the_first_fix(self, new):
         p = new()
@@ -90,47 +87,56 @@ class TestPosition:
         t = drive(p, Controls(pitch=158), t, 3)
         before = p.state(t)
         then = t - 0.3
-        p.fix(fix(then, 0, before.y - 0.3 * 30 * SPEED))
+        p.fix(fix(then, 0, before.y - 0.3 * 30 * SPEED), t)
         assert p.state(t).y == pytest.approx(before.y, abs=0.05)
 
     def test_heading_wraps(self, new):
         p = new()
         rng = np.random.default_rng(0)
-        t = drive(p, Controls(), 0, 3, lambda t: (0, 0, S.wrap(math.pi + rng.normal(0, 0.02))))
+        t = drive(p, Controls(), 0, 3, lambda t: (0, 0, wrap(math.pi + rng.normal(0, 0.02))))
         assert abs(p.state(t).heading) > 3.0
 
 
-@pytest.mark.parametrize("new", STEERS)
+@pytest.mark.parametrize("new", KINDS)
 class TestSteer:
     @pytest.mark.parametrize("heading", [0, 0.6, math.pi / 2, math.pi, -2])
     @pytest.mark.parametrize("target", [(1, 0), (-1, 0), (0, 1), (0, -1)])
     def test_pushes_towards_the_target(self, new, heading, target):
-        c = new().controls(at(heading=heading), (*target, heading), 0)
+        c = new().controls(at(heading=heading), (*target, heading))
         x, y = S.to_ground(c.pitch - 128, c.roll - 128, heading)
         push = np.array([x, y]) / np.hypot(x, y)
         assert push @ target > 0.95
 
     def test_stays_put_on_target(self, new):
-        assert new().controls(at(), (0, 0, 0), 0) == Controls()
+        assert new().controls(at(), (0, 0, 0)) == Controls()
 
     def test_within_limits_and_no_buttons(self, new):
         steer = new(limit=30)
         for i in range(400):
-            c = steer.controls(at(50, -50, 2), (0, 0, -2), i / 20)
+            c = steer.controls(at(50, -50, 2, time=i / 20), (0, 0, -2))
             assert all(98 <= v <= 158 for v in (c.roll, c.pitch, c.yaw))
             assert c.throttle == 128 and not (c.takeoff or c.land or c.stop or c.flip)
 
     @pytest.mark.parametrize("heading, target, side", [(0, 0.5, 1), (0, -0.5, -1), (3.0, -3.0, 1)])
     def test_turns_the_short_way(self, new, heading, target, side):
-        assert (new().controls(at(heading=heading), (0, 0, target), 0).yaw - 128) * side > 0
+        assert (new().controls(at(heading=heading), (0, 0, target)).yaw - 128) * side > 0
 
     def test_makes_up_for_wind(self, new):
-        """Held off target by wind, it pushes harder over time."""
-        steer = new()
-        first = steer.controls(at(x=0.2, vx=0.1), (0, 0, 0), 0).roll
-        for i in range(1, 60):
-            last = steer.controls(at(x=0.2, vx=0.1), (0, 0, 0), i / 20).roll
-        assert last < first < 128
+        """On target but carried to the right, it leans to the left, by about the right amount."""
+        p = new()
+        t = drive(p, Controls(), 0, 8, lambda t: (0.2 * (t - 8), 0, 0))
+        assert p.controls(p.state(t), (0, 0, 0)).roll - 128 == pytest.approx(-0.2 / SPEED, abs=4)
+
+    def test_ground_motion_shows_a_gust(self, new):
+        """Without a tag, seeing the ground slide must move the estimate."""
+        p = new()
+        t = drive(p, Controls(), 0, 3, lambda t: (0, 0, 0))
+        for i in range(39):
+            p.sent(Controls(), t)
+            p.motion(Motion(t, t + 1 / 13, 0.3 / 13 / 3, 0, 0, 0))      # 0.3 m/s, 3 m up
+            t += 1 / 13
+        s = p.state(t)
+        assert s.x == pytest.approx(0.9, abs=0.15) and abs(s.y) < 0.05 and s.fix_age > 2.5
 
 
 def test_measure_needs_a_push():

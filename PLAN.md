@@ -138,7 +138,7 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 ---
 
 ### Sparse-tag test (both)
-[`COURSE.md`](COURSE.md) flies automatically before the M2 gate, to learn how far apart the tags can be. Its stages 1 and 2 stand in for 3C's manual flight; a person takes off, lands and can take over at any time. `steer.py` is a small stand-in for 2A and 2B: their code replaces it once it passes `tests/test_steer.py` and flies `tests/test_course.py` at least as well.
+[`COURSE.md`](COURSE.md) flies automatically before the M2 gate, to learn how far apart the tags can be. Its stages 1 and 2 stand in for 3C's manual flight; a person takes off, lands and can take over at any time. It uses `control.py`, `estimator.py` and `flow.py` through `steer.py`, with the speed measured in flight instead of the one in `control.toml`. In the simulator with gusts, ground tracking takes the typical error after a 6.6 m gap from about 1.2 m to 0.05 m.
 
 ---
 

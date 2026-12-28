@@ -12,16 +12,24 @@ sticks centred and the pilot takes over: this code never presses take off/land.
 import math
 from dataclasses import dataclass
 
-from .steer import CENTRE, SPEED, Position, Steer, measure, wrap
+import cv2
+import numpy as np
+
+from .control import wrap
+from .flow import Flow
+from .steer import CENTRE, SPEED, Steering, measure
 from .tags import Grid, TagLocator
-from .types import Controls
+from .types import Controls, Frame
 
 STRIP = Grid(columns=2, rows=12, spacing=0.6)
 
 HEIGHTS = 2.0, 4.0      # metres
 ASIDE = 1.0             # metres off the line
-NO_VIDEO = 0.5          # seconds
-NO_TAG = 1.0            # seconds without any tag, hidden or not
+NO_VIDEO = 1.0          # seconds
+NO_TAG = 1.5            # seconds without any tag, hidden or not
+FRESH = 0.5             # seconds for which a tag counts as in view
+PAGE = 0.14, 0.15, 0.19     # metres a printed page reaches beside, above and below its tag's
+                            # centre, with a margin
 OVERDUE = 1.0           # metres past the place where a tag should have shown up
 OVERDUE_AT_END = 3.0    # seconds without a tag after reaching the end of a leg
 IN_VIEW = 0.4           # metres before a row at which it comes into view, 3 m up
@@ -60,10 +68,10 @@ HOVER, HOLD, SETTLE = 20.0, 20.0, 3.0       # seconds
 
 class Course:
     def __init__(self, log=lambda name, **fields: None, grid=STRIP, locator=None,
-                 position=Position, steer=Steer):
+                 steering=Steering, flow=Flow):
         self.log, self.grid = log, grid
         self.locator = locator or TagLocator(grid)
-        self._new_position, self._new_steer = position, steer
+        self._new_steering, self._new_flow = steering, flow
         self.stage, self.note = None, "press 1 to 7 to start a stage"
         self.speed = self.lag = self.delay = None
         self.fix, self._fix_seen = None, float("-inf")
@@ -95,8 +103,10 @@ class Course:
         self.log("stage", stage=number, title=stage.name, rows=self._rows)
         self._sent, self._fixes = [], []
         if stage.kind in ("hold", "fly"):
-            self.position = self._new_position(self.speed, self.lag, self.delay)
-            self.steer = self._new_steer(self.speed)
+            # `blind` does without ground tracking and steers nothing: it shows what tracking adds.
+            self.steering, self.blind = (self._new_steering(self.speed, self.lag, self.delay)
+                                         for _ in range(2))
+            self.flow = self._new_flow()
             near, far = self._ys[0], self._ys[-1]
             self._legs = [0.0] if stage.kind == "hold" else [near, far, near]
             self._start_leg(now)
@@ -107,7 +117,7 @@ class Course:
         f = self.fix
         if self.stage:
             return "another stage is running"
-        if f is None or now - self._fix_seen > NO_VIDEO:
+        if f is None or now - self._fix_seen > FRESH:
             return "no tag in view"
         if not HEIGHTS[0] < f.z < HEIGHTS[1]:
             return f"height {f.z:.1f} m, needs {HEIGHTS[0]:.0f} to {HEIGHTS[1]:.0f}"
@@ -151,8 +161,8 @@ class Course:
             self.speed, self.lag, self.delay = speed, lag, delay
 
     # -- what the camera sees --
-    def see(self, seen, captured, now):
-        """Take the tags found in a new frame, {ID: corners}."""
+    def see(self, seen, captured, now, image):
+        """Take a new picture and the tags found in it, {ID: corners}."""
         self._seen = seen
         fix = self.locator.solve(seen, captured)
         if fix:
@@ -164,14 +174,40 @@ class Course:
         if self.stage.kind not in ("hold", "fly"):
             return
         allowed = self._allowed(seen)       # hidden tags must not help from here on
+        self._track(Frame(image, captured, now), seen)
         nav = fix if len(allowed) == len(seen) else self.locator.solve(allowed, captured)
         if nav:
-            before = self.position.state(now)
-            if before and before.fix_age > NO_TAG:
+            before = self.steering.state(now)
+            if before and before.fix_age > FRESH:
+                blind = self.blind.state(now)
                 self.log("found", after=before.fix_age, dx=nav.x - before.x, dy=nav.y - before.y,
-                         turned=wrap(nav.heading - before.heading))
-            self.position.fix(nav)
+                         turned=wrap(nav.heading - before.heading),
+                         blind_dx=nav.x - blind.x, blind_dy=nav.y - blind.y)
+            self.steering.fix(nav, now)
+            self.blind.fix(nav, now)
             self._nav_seen, self._nav_y = now, nav.y
+
+    def _track(self, frame, seen):
+        """Follow the ground, but never the pages of hidden tags."""
+        hidden = [i for i in self.grid.ids if i // self.grid.columns not in self._rows]
+        outlines = []
+        if hidden:
+            # Hidden tags may be cut off or blurred, so work out where they are from the rest.
+            ground = [self.grid.corners(i)[:, :2] for i in seen]
+            place = cv2.findHomography(np.concatenate(ground), np.concatenate(
+                list(seen.values())).astype(float))[0] if seen else None
+            if place is None:
+                self.flow = self._new_flow()        # can't hide them, so don't look
+                return
+            side, above, below = PAGE
+            for i in hidden:
+                x, y = self.grid.centre(i)
+                page = np.array([[(x - side, y + above), (x + side, y + above),
+                                  (x + side, y - below), (x - side, y - below)]])
+                outlines.append(cv2.perspectiveTransform(page, place)[0])
+        motion = self.flow.update(frame, outlines)
+        if motion:
+            self.steering.motion(motion)
 
     # -- flying --
     def step(self, now, video_age):
@@ -224,12 +260,13 @@ class Course:
         self._way = 1 if self._legs[0] > self.fix.y else -1
 
     def _go(self, now, stay):
-        state = self.position.state(now)
+        state = self.steering.state(now)
         if state is None:
             controls = Controls()
         else:
             goal = self._legs[0]
-            if self._there is None and state.fix_age < NO_VIDEO and math.hypot(state.x, state.y - goal) < NEAR:
+            if self._there is None and (state.fix_age < FRESH
+                                          and math.hypot(state.x, state.y - goal) < NEAR):
                 self._there = now
             if why := self._overdue(state, goal, now):
                 self._end(why, now)
@@ -242,13 +279,14 @@ class Course:
                 self._start_leg(now)
                 goal = self._legs[0]
             aim = goal
-            if self.stage.kind == "fly" and self._there is None and state.fix_age > NO_VIDEO:
+            if self.stage.kind == "fly" and self._there is None and state.fix_age > FRESH:
                 aim += self._way * (OVERDUE + NEAR)     # fly on until the tag shows up
-            controls = self.steer.controls(state, (0.0, aim, 0.0), now)
+            controls = self.steering.controls(state, (0.0, aim, 0.0))
             self.log("nav", x=state.x, y=state.y, vx=state.vx, vy=state.vy, heading=state.heading,
                      age=state.fix_age, goal=goal, roll=controls.roll, pitch=controls.pitch,
                      yaw=controls.yaw)
-        self.position.sent(controls, now)
+        self.steering.sent(controls, now)
+        self.blind.sent(controls, now)
         return controls
 
     def _overdue(self, state, goal, now):

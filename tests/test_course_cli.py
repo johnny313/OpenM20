@@ -114,7 +114,7 @@ def test_takeover_and_one_way_link_drop(drone, monkeypatch, capsys):
 def test_the_whole_flight(drone, monkeypatch):
     """All seven stages, with wind and video delay. The rehearsal for the real flight."""
     from m20_sim.conditions import Conditions
-    d = strip(drone, seed=1, conditions=Conditions(wind=0.07, video_delay=0.2))
+    d = strip(drone, seed=1, conditions=Conditions(wind=0.07, gusts=0.05, video_delay=0.2))
 
     def plan(tap, hold, free, until, flight):
         def nudge(axis, less, more, goal):      # as the pilot would, back to the line
@@ -140,6 +140,14 @@ def test_the_whole_flight(drone, monkeypatch):
     assert [e["stage"] for e in ends] == list(range(1, 8))
     assert ends[0]["done"] or ends[0]["why"] == "too far off the line"      # drifted, uncorrected
     assert all(e["done"] for e in ends[1:5])
+
+    steps = np.diff([e["time"] for e in events if e["event"] == "nav"])
+    print(f"steering steps: 99% under {np.percentile(steps, 99) * 1000:.0f} ms")
+    assert np.percentile(steps, 99) < 0.15      # the link centres the sticks after 0.3 s
+    far = [e for e in events if e["event"] == "found" and e["after"] > 2]
+    off, blind = (np.median([math.hypot(e[a + "dx"], e[a + "dy"]) for e in far]) for a in ("", "blind_"))
+    print(f"{len(far)} gaps over 2 s: typically {off:.2f} m off, {blind:.2f} m without tracking")
+    assert off < 0.3
 
     truth = [json.loads(line) for line in Path("truth.jsonl").read_text().splitlines()[:-1]]
     column = lambda k: np.array([r[k] for r in truth])

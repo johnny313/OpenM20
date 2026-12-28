@@ -359,7 +359,8 @@ def course(o):
                 new = video.latest()
                 if new is not None and new is not frame:
                     frame = new
-                    flight.see(flight.locator.detect(frame.image), frame.captured, time.monotonic())
+                    flight.see(flight.locator.detect(frame.image), frame.captured, time.monotonic(),
+                               frame.image)
                     if flight.fix and flight.fix.time == frame.captured:
                         f = flight.fix
                         recorder.event("fix", x=f.x, y=f.y, z=f.z, heading=f.heading, error=f.error,

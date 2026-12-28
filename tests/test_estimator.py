@@ -13,7 +13,7 @@ from m20_fly.control import Controller, Target, wrap
 from m20_fly.estimator import Estimator
 from m20_fly.flow import Flow, Motion
 from m20_fly.replay import Replay
-from m20_fly.tags import TagLocator
+from m20_fly.tags import TagLocator, tag_image
 from m20_fly.types import Frame, PoseFix
 from m20_sim import protocol as P
 from m20_sim.conditions import Conditions, Weather
@@ -178,3 +178,16 @@ def test_yaw_response_in_the_real_flight(tmp_path):
     assert len(asked) > 30
     assert np.median(seen / asked) == pytest.approx(1, abs=0.1)
     assert np.corrcoef(asked, seen)[0, 1] > 0.93
+
+
+def test_flow_ignores_what_it_is_told_to_hide():
+    """A tag that slides over plain ground counts as motion only while it isn't hidden."""
+    def picture(shift):
+        image = np.full((352, 640, 3), 120, np.uint8)
+        image[90:250, 200 + shift:360 + shift] = tag_image(3)[..., None]
+        return image
+    cover = [np.array([[180, 70], [400, 70], [400, 270], [180, 270]])]
+    for hide, found in ((), True), (cover, False):
+        flow = Flow()
+        flow.update(Frame(picture(0), 0.0, 0.0), hide)
+        assert (flow.update(Frame(picture(6), 0.1, 0.1), hide) is not None) == found
