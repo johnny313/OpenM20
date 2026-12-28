@@ -324,8 +324,8 @@ def _port_pair():
 class _Reports:
     """RTCP receiver reports (RFC 3550), sent as ffmpeg does.
 
-    The drone never hung up on ffmpeg in 14 minutes on 2026-12-24, but did 30 times in 3 minutes on
-    2026-12-28, when we sent none. Whether that is why is not known yet.
+    They don't prevent the drone's hang-ups, which come from pictures over 32 kB (REFERENCE.md,
+    section 6), but ffmpeg sent them on the one flight without any.
     """
     OPENING = bytes.fromhex("80" + "00" * 11), bytes.fromhex("80c9000100000000")    # RTP, RTCP
 

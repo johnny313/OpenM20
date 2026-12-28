@@ -20,6 +20,10 @@ MAX_TILT = math.radians(25)
 EDGE = 2                # pixels
 CORNER_NOISE = 0.2      # pixels, the least we assume when estimating the error
 BLUR_SHRINK = 1.13      # pixels by which the blur-tolerant search makes a tag too small
+# In bright sun the white paper spreads over the black. Darkening a picture undoes part of that;
+# this many pixels are still missing, measured from the page's width in the 2026-12-28 flights.
+GLARE_SHRINK = 1.5
+DARKEN = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
 
 
 @dataclass(frozen=True)
@@ -83,8 +87,12 @@ class TagLocator:
         return {i: c for i, c in self.detect_all(image).items() if i in self.grid.ids}
 
     def detect_all(self, image):
-        """Like detect(), for any 36h11 tag."""
+        """Like detect(), for any 36h11 tag. If there is none, look again with glare reduced."""
         grey = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        return self._look(grey) or {i: _grow(c, GLARE_SHRINK / 2)
+                                    for i, c in self._look(cv2.erode(grey, DARKEN)).items()}
+
+    def _look(self, grey):
         # This refinement puts the middle of the first pixel at 0.5; the rest of OpenCV, at 0.
         precise = {i: c - 0.5 for i, c in _search(self._detector, grey).items()}
         blurred = {i: _grow(c, BLUR_SHRINK / 2)

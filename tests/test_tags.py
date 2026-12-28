@@ -7,8 +7,8 @@ import cv2
 import numpy as np
 import pytest
 
-from m20_fly import tagtest
-from m20_fly.tags import BLUR_SHRINK, Grid, TagLocator, _grow, _search, save_sheets
+from m20_fly import tags, tagtest
+from m20_fly.tags import BLUR_SHRINK, GLARE_SHRINK, Grid, TagLocator, _grow, _search, save_sheets
 from m20_sim.ground import view
 
 
@@ -137,3 +137,31 @@ def test_blur_tolerant_search_is_not_biased(name):
         blurred = _grow(_search(locator._blur_detector, frame)[tagtest.MAIN], BLUR_SHRINK / 2)
         assert size(blurred) == pytest.approx(size(precise), abs=0.4)
         assert np.abs(blurred - (precise - 0.5)).max() < 1.5
+
+
+GLARE = sorted((Path(__file__).parent / "fixtures/glare").glob("*.png"))
+
+
+@pytest.mark.parametrize("path", GLARE, ids=lambda p: p.stem)
+def test_reads_real_tags_washed_out_by_the_sun(path):
+    """From the 2026-12-28 flights. The page's width shows how big the tag really is."""
+    cut = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    image = np.full((352, 640), 150, np.uint8)
+    image[100:100 + cut.shape[0], 250:250 + cut.shape[1]] = cut
+    locator = TagLocator(Grid(1, 8, first=16))
+    assert not locator._look(image)                 # the normal search can't
+    assert list(locator.detect(image)) == [int(path.stem.split("tag")[1])]
+
+
+def test_glare_correction_keeps_the_height():
+    """White spread by about a pixel on every side of the black, as in the sun."""
+    locator, off = TagLocator(), []
+    for i in range(12):
+        clean = view(0.05 * i - 0.3, 0.02 * i, 3, 0.1 * i)
+        sunny = cv2.dilate(clean, np.ones((3, 3), np.uint8))
+        big = cv2.cvtColor(sunny, cv2.COLOR_BGR2GRAY)
+        darkened = locator._look(cv2.erode(big, tags.DARKEN))
+        for tag, corners in locator.detect(clean).items():
+            if tag in darkened:
+                off.append(size(_grow(darkened[tag], GLARE_SHRINK / 2)) / size(corners) - 1)
+    assert len(off) > 10 and abs(np.median(off)) < 0.045

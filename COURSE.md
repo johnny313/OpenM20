@@ -19,9 +19,9 @@ most of them, while all of them count for the safety limits and for judging the 
 
 Between tags the code follows the ground in the picture, so it notices gusts. The pages of
 ignored tags are masked out, or tracking would get help that bare ground doesn't give. Fly over
-something with some texture, but not gravel: its detail makes pictures of 28 kB or more, and in the
-first real flights the video broke off after such pictures 29 times. The window shows the size and
-says TOO BIG. A plain, smooth floor may not work either.
+asphalt, not gravel. The drone can't send pictures over 32 kB and closes the video instead. Gravel
+gives 28 kB or more, asphalt about 17 kB; the window shows the size and says TOO BIG. Keep the strip
+2 m or more from any gravel. A perfectly plain floor may be too smooth for tracking.
 
 A stage ends with the sticks centred and "You have control" if video stops for 1 s, no tag
 is seen for 1.5 s, height leaves 2 to 4 m, the drone is over 0.8 m off the line, or an expected
@@ -42,7 +42,9 @@ Watch the drone, not the window. If it has already landed, don't press SPACE.
    position printed on them. To print them again:
    `python -m m20_fly.cli sheets strip.pdf --columns 1 --rows 8 --spacing 0.75 --first 16`.
    Print at 100% on matte paper and check that a black square is 170 mm wide.
-2. Lay them in one straight line, flat and weighted down: tag 23 at the start, then 22, 21, 20,
+2. Tape each one flat to something stiff. Prefer shade or cloud: in bright sun the white paper
+   spreads over the black, and heights read about 4% too high.
+3. Lay them in one straight line, flat and weighted down: tag 23 at the start, then 22, 21, 20,
    19, 18, 17, and 16 at the far end, 0.75 m between centres, every arrow pointing to the far
    end. Run a string or tape along the middle, and check that tags 23 and 16 are 5.25 m apart.
 

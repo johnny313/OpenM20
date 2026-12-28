@@ -336,6 +336,12 @@ reply handler that was read.
   complete image, passing it straight to Android's image decoder. [C]
 - The stream is RTP/JPEG (RFC 2435) over UDP. FFmpeg opens it directly. [P]
 - A simulated RTP/JPEG stream plays correctly in the app. [R]
+- **The drone can't send a picture over about 32 kB: it closes the RTSP connection instead,** and each
+  new one closes after about 0.4 s until the view gets simpler. It compresses harder as detail grows,
+  and this happens once that is at its limit (last value of the second table 241). None of 11,414
+  pictures had more than 32,173 bytes of image data; 33 of 35 hang-ups came at that limit and 2 just
+  after take off. Control replies go on as usual. Seen over gravel on 2026-12-28. [P for the sizes and
+  hang-ups, I for the cause]
 
 What the drone sends [P]:
 
