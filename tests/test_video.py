@@ -1,5 +1,6 @@
 import os
 import subprocess
+import struct
 import time
 from pathlib import Path
 
@@ -112,6 +113,74 @@ def test_video_is_back_within_a_second_and_says_why(drone):
             assert time.monotonic() - began < 0.9
     assert [w for w, _ in heard] == ["video on"] + ["video lost", "video on"] * 3
     assert "closed" in heard[1][1]["why"] or "reset" in heard[1][1]["why"]
+
+
+def test_reports_match_what_ffmpeg_sent():
+    """Against the report ffmpeg sent the real drone on 2026-12-24."""
+    from m20_fly.video import _Reports
+    r, source = _Reports(), 0x94939291
+    r.rtp(struct.pack(">BBHII", 0x80, 26, 0x9A99, 5, source) + b"x", 0.0)
+    for number in range(0x9A9A, 0x9B6B):
+        r.rtp(struct.pack(">BBHII", 0x80, 26, number, 5, source) + b"x", 0.0)
+    r.rtcp(bytes.fromhex("80c800069493929183aa7f846147ae140166765d00000011000057fd"), 1.0)
+    sent, wanted = r.build(1.9), bytes.fromhex(
+        "81c9000794939292949392910000000000009b6a000002067f8461470000e6f0"
+        "81ca0004949392920109617263686c696e757800")
+    assert len(sent) == len(wanted) == 52
+    same = [i for i in range(38) if i not in (*range(20, 24), *range(28, 32))]     # not jitter or delay
+    assert bytes(sent[i] for i in same) == bytes(wanted[i] for i in same)
+    assert abs(int.from_bytes(sent[28:32], "big") - int.from_bytes(wanted[28:32], "big")) < 200
+
+
+def test_reports_count_losses_and_wrap():
+    from m20_fly.video import _Reports
+    r = _Reports()
+    assert r.build(0) is None
+    for number in [*range(65530, 65536), *range(0, 10)]:
+        if number not in (65533, 3, 4, 5):
+            r.rtp(struct.pack(">BBHII", 0x80, 26, number, 0, 7), 0.0)
+    report = r.build(1)
+    assert report[12] == 4 * 256 // 16 and int.from_bytes(report[13:16], "big") == 4
+    assert int.from_bytes(report[16:20], "big") == 65536 + 9
+    assert r.build(2)[12] == 0
+
+
+def test_the_drone_hears_reports_every_second(drone):
+    """A server that answers as the real M20 does, with its own ports."""
+    import socket
+    import threading
+    server, rtp, rtcp = socket.create_server(("127.0.0.1", 0)), *(
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2))
+    for s in (rtp, rtcp):
+        s.bind(("127.0.0.1", 0))
+        s.settimeout(3)
+    ports = f"{rtp.getsockname()[1]}-{rtcp.getsockname()[1]}"
+
+    def serve():
+        tcp, _ = server.accept()
+        for i in range(1, 5):
+            ask = b""
+            while not ask.endswith(b"\r\n\r\n"):
+                ask += tcp.recv(4096)
+            body = "m=video 0 RTP/AVP 26\r\na=control:track0\r\n" if ask.startswith(b"DESC") else ""
+            more = f"Content-Length: {len(body)}\r\n" if body else ""
+            if ask.startswith(b"SETUP"):
+                where.append(int(ask.split(b"client_port=")[1].split(b"-")[0]))
+                more = f"Transport: RTP/AVP;unicast;server_port={ports}\r\nSession: 1\r\n"
+            tcp.sendall(f"RTSP/1.0 200 OK\r\nCSeq: {i}\r\n{more}\r\n{body}".encode())
+        for i in range(30):
+            rtp.sendto(struct.pack(">BBHII", 0x80, 26, i, 0, 7) + bytes(20), ("127.0.0.1", where[0]))
+            time.sleep(0.1)
+    where = []
+    threading.Thread(target=serve, daemon=True).start()
+    with Video("127.0.0.1", server.getsockname()[1]):
+        assert rtp.recv(100) == b"\x80" + bytes(11)
+        assert rtcp.recv(100) == bytes.fromhex("80c9000100000000")
+        first = rtcp.recv(100)
+        began = time.monotonic()
+        second = rtcp.recv(100)
+        assert first[:2] == second[:2] == b"\x81\xc9" and 0.8 < time.monotonic() - began < 1.3
+    server.close()
 
 
 def test_a_recording_replays(drone, tmp_path):

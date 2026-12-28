@@ -22,6 +22,7 @@ RTSP_PORT = 7070
 SILENCE = 3.0           # reconnect after this long without video
 CONNECT, ANSWER, AGAIN = 0.7, 1.5, 0.2     # seconds: a stage survives only 1 s without video
 KEEPALIVE = 30.0
+REPORT = 1.0            # seconds between receiver reports
 
 
 @lru_cache
@@ -194,7 +195,7 @@ class Video(NewestFrame):
         self.on_packet = on_packet or (lambda data, now: None)
         self.assembler, self.connections, self.error = Assembler(), 0, None
         self._done, self._again = threading.Event(), threading.Event()
-        self._playing = False
+        self._playing, self._began, self._reports = False, 0.0, _Reports()
         self._thread = threading.Thread(target=self._run, name="video", daemon=True)
 
     def __enter__(self):
@@ -222,8 +223,11 @@ class Video(NewestFrame):
                 self._session()
             except (OSError, ValueError) as e:
                 self.error = str(e) or type(e).__name__
-                self.on_change("video lost" if self._playing else "video failed", why=self.error,
-                               kind=type(e).__name__, picture_kb=round(self.picture_kb, 1))
+                about = dict(why=self.error, kind=type(e).__name__)
+                if self._playing:
+                    about.update(lasted=round(time.monotonic() - self._began, 2),
+                                 reports=self._reports.sent, picture_kb=round(self.picture_kb, 1))
+                self.on_change("video lost" if self._playing else "video failed", **about)
             self._playing = False
             self._done.wait(AGAIN)
 
@@ -244,13 +248,18 @@ class Video(NewestFrame):
             headers, _ = rtsp.ask("SETUP", track,
                                   f"Transport: RTP/AVP/UDP;unicast;client_port={port}-{port + 1}")
             rtsp.session = headers.get("session", "").split(";")[0]
+            theirs = re.search(r"server_port=(\d+)-(\d+)", headers.get("transport", ""))
+            theirs = [(self.host, int(p)) for p in theirs.groups()] if theirs else None
+            if theirs:
+                for sock, packet, to in zip((rtp, rtcp), _Reports.OPENING, theirs):
+                    sock.sendto(packet, to)
             rtsp.ask("PLAY", url + "/", "Range: npt=0.000-")
             self.connections += 1
             self._playing = True
             self.on_change("video on")
             self.error = None
             try:
-                self._receive(rtp, rtcp, tcp, rtsp, url)
+                self._receive(rtp, rtcp, tcp, rtsp, url, theirs and theirs[1])
             finally:
                 if self._done.is_set() or self._again.is_set():
                     self._again.clear()
@@ -259,8 +268,9 @@ class Video(NewestFrame):
                     except OSError:
                         pass
 
-    def _receive(self, rtp, rtcp, tcp, rtsp, url):
-        heard = asked = time.monotonic()
+    def _receive(self, rtp, rtcp, tcp, rtsp, url, report_to):
+        heard = asked = reported = self._began = time.monotonic()
+        self._reports = reports = _Reports()
         while not self._done.is_set():
             if self._again.is_set():
                 raise ConnectionError("switching cameras")
@@ -269,15 +279,22 @@ class Video(NewestFrame):
             if tcp in ready and not tcp.recv(4096):     # answers to OPTIONS are ignored
                 raise ConnectionError("the drone closed the video connection")
             if rtcp in ready:
-                rtcp.recv(2048)
+                reports.rtcp(rtcp.recv(2048), now)
             if rtp in ready:
                 data, addr = rtp.recvfrom(65535)
                 if addr[0] == self.host:
                     heard = now
                     self.on_packet(data, now)
+                    reports.rtp(data, now)
                     if done := self.assembler.add(data, now):
                         self.picture_kb = len(done[0]) / 1000
                         self._publish(done[0], done[1] - self.delay, now)
+            if report_to and now - reported >= REPORT and (report := reports.build(now)):
+                reported = now
+                try:
+                    rtcp.sendto(report, report_to)
+                except OSError:             # Wi-Fi is down; the checks below decide what to do
+                    pass
             if now - heard > SILENCE:
                 raise ConnectionError(f"no video for {SILENCE:.0f} s")
             if now - asked > KEEPALIVE:
@@ -302,6 +319,56 @@ def _port_pair():
         rtp.close()
         rtcp.close()
     raise OSError("no free pair of UDP ports")
+
+
+class _Reports:
+    """RTCP receiver reports (RFC 3550), sent as ffmpeg does.
+
+    The drone never hung up on ffmpeg in 14 minutes on 2026-12-24, but did 30 times in 3 minutes on
+    2026-12-28, when we sent none. Whether that is why is not known yet.
+    """
+    OPENING = bytes.fromhex("80" + "00" * 11), bytes.fromhex("80c9000100000000")    # RTP, RTCP
+
+    def __init__(self):
+        self.source, self.sent = None, 0
+        self._first = self._top = self._got = self._transit = self._before = self._had = 0
+        self._jitter, self._sender = 0.0, None      # _sender: (middle of its time stamp, arrival)
+
+    def rtp(self, packet, now):
+        if len(packet) < 12:
+            return
+        number, stamp, source = struct.unpack_from(">HII", packet, 2)
+        transit = now * 90000 - stamp
+        if source != self.source:
+            self.__init__()
+            self.source, self._first, self._top, self._transit = source, number, number, transit
+        ahead = (number - self._top) & 0xFFFF
+        if ahead < 0x8000:
+            self._top += ahead                      # counts on past 65535
+        self._got += 1
+        self._jitter += (abs(transit - self._transit) - self._jitter) / 16
+        self._transit = transit
+
+    def rtcp(self, packet, now):
+        if len(packet) >= 16 and packet[1] == 200:
+            self._sender = int.from_bytes(packet[10:14], "big"), now
+
+    def build(self, now):
+        """The next report, or None before the first video packet."""
+        if self.source is None:
+            return None
+        due = self._top - self._first + 1
+        lost, new, newly = max(0, due - self._got), due - self._before, self._got - self._had
+        share = min(255, max(0, new - newly) * 256 // new) if new > 0 else 0
+        self._before, self._had = due, self._got
+        middle, since = self._sender or (0, now)
+        me = (self.source + 1) & 0xFFFFFFFF
+        name = b"openm20"
+        self.sent += 1
+        return (struct.pack(">BBHII", 0x81, 201, 7, me, self.source)
+                + struct.pack(">IIIII", share << 24 | min(lost, 0x7FFFFF), self._top & 0xFFFFFFFF,
+                              min(int(self._jitter), 0xFFFFFFFF), middle, int((now - since) * 65536))
+                + struct.pack(">BBHIBB", 0x81, 202, 4, me, 1, len(name)) + name + bytes(3))
 
 
 class _Rtsp:
