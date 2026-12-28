@@ -57,8 +57,9 @@ Afterwards move `truth.jsonl`, the simulator's true position, into the new folde
 First, **propellers off**:
 
 - Press take off, then emergency stop (X). Do the motors stop?
-- Hold the drone over the strip at 2 to 4 m, or prop it up, and start stage 3 after stage 2.
-  Do the sticks it asks for (`nav` in `events.jsonl`) point back to the middle?
+- Motors off, hold the drone level about 1.5 m above tag 19, camera down, front towards tag 16.
+  In the window, does x rise when you move it to its right, y when you move it forward, and
+  the height when you lift it?
 - `python -m pytest -q tests/test_link.py -m slow` passes on the laptop you will use.
 
 Then fly: near-calm air, clear flat ground, people kept back, local rules checked, camera
@@ -68,6 +69,8 @@ straight down. One person flies and one watches.
    `caffeinate -di python -m m20_fly.cli course --host 192.168.1.1`; elsewhere leave out
    `caffeinate -di`.
 2. SPACE to take off, W to climb to about 3 m, line up over the middle, facing tag 16.
+   Tap the right and up arrows first: x must rise, then y. If either falls, land, because the
+   code would steer the wrong way.
 3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 23,
    where stage 4 ends. Go on only if the last stage looked controlled, and land if
    stage 2 says the speed is outside what was tested.
