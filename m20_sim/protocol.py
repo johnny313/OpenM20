@@ -8,6 +8,7 @@ TC, GL = "tc", "gl"
 TC_IDS = frozenset({5, 9, 12, 19, 20, 21, 23, 24, 31, 45, 51, 63, 64, 65, 66, 67, 72})
 GL_IDS = frozenset({85, 103, *range(90, 102)})
 CENTER = 128
+CONTROL_PORT, RTSP_PORT, NATIVE_PORT = 7099, 7070, 8800     # on the drone
 
 HEARTBEAT = b"\x01\x01"
 LEAVE_FLIGHT = b"\x08\x01"

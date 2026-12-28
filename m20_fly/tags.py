@@ -19,7 +19,13 @@ CELLS = 8               # black square, in cells; the white margin adds one on e
 MAX_TILT = math.radians(25)
 EDGE = 2                # pixels
 CORNER_NOISE = 0.2      # pixels, the least we assume when estimating the error
+LEVEL_NOISE = 1.0       # pixels, the same when a level camera is expected: real corners in flight
 BLUR_SHRINK = 1.13      # pixels by which the blur-tolerant search makes a tag too small
+# In bright sun the white paper spreads over the black. Darkening a picture undoes part of that;
+# this many pixels are still missing, measured from the page's width in the 2026-12-28 flights.
+GLARE_SHRINK = 1.5
+PAPER = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}      # mm
+DARKEN = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
 
 
 @dataclass(frozen=True)
@@ -63,8 +69,14 @@ class Camera:
 
 
 class TagLocator:
-    def __init__(self, grid=Grid(), camera=Camera()):
-        self.grid, self.camera = grid, camera
+    """With `level` (radians, 1 sigma), solve() expects the camera to look about straight down.
+
+    A small tilt looks like a small move, and one or two tags hardly tell them apart. A longer
+    row does better along its length: three tags 7 m below correct about half of an 8 degree lean.
+    """
+
+    def __init__(self, grid=Grid(), camera=Camera(), level=None):
+        self.grid, self.camera, self.level = grid, camera, level
         settings = cv2.aruco.DetectorParameters()
         settings.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_APRILTAG
         self._detector = cv2.aruco.ArucoDetector(DICTIONARY, settings)
@@ -83,8 +95,12 @@ class TagLocator:
         return {i: c for i, c in self.detect_all(image).items() if i in self.grid.ids}
 
     def detect_all(self, image):
-        """Like detect(), for any 36h11 tag."""
+        """Like detect(), for any 36h11 tag. If there is none, look again with glare reduced."""
         grey = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        return self._look(grey) or {i: _grow(c, GLARE_SHRINK / 2)
+                                    for i, c in self._look(cv2.erode(grey, DARKEN)).items()}
+
+    def _look(self, grey):
         # This refinement puts the middle of the first pixel at 0.5; the rest of OpenCV, at 0.
         precise = {i: c - 0.5 for i, c in _search(self._detector, grey).items()}
         blurred = {i: _grow(c, BLUR_SHRINK / 2)
@@ -119,6 +135,8 @@ class TagLocator:
         best = None
         for turn, shift in zip(turns, shifts) if found else ():
             turn, shift = cv2.solvePnPRefineLM(ground, pixels, *lens, turn, shift)
+            if self.level:
+                turn, shift = self._flatten(ground, pixels, lens, turn, shift)
             drawn, slopes = cv2.projectPoints(ground, turn, shift, *lens)
             rms = math.sqrt(np.mean(np.sum((drawn.reshape(-1, 2) - pixels) ** 2, axis=1)))
             rotation = cv2.Rodrigues(turn)[0]
@@ -128,6 +146,8 @@ class TagLocator:
                 continue
             # Near-equal fits go to the flatter pose; 10 degrees costs 0.17 px.
             cost = rms + tilt
+            if self.level:
+                cost = len(pixels) * (rms / LEVEL_NOISE) ** 2 + (math.sin(tilt) / self.level) ** 2
             if best is None or cost < best[0]:
                 best = cost, rms, turn, shift, rotation, position, slopes[:, :6]
         if best is None or best[1] > 3:
@@ -135,7 +155,38 @@ class TagLocator:
         _, rms, turn, shift, rotation, position, slopes = best
         front = rotation.T @ (0, -1, 0)
         return PoseFix(time, *map(float, position), math.atan2(front[0], front[1]),
-                       tuple(sorted(seen)), _error(turn, shift, slopes, max(rms, CORNER_NOISE)))
+                       tuple(sorted(seen)),
+                       _error(turn, shift, slopes, max(rms, LEVEL_NOISE if self.level else CORNER_NOISE),
+                              self.level))
+
+    def _flatten(self, ground, pixels, lens, turn, shift):
+        """Refine a pose, weighing the corners against the expectation that it is level."""
+        pose = np.concatenate([turn.ravel(), shift.ravel()])
+        for _ in range(10):
+            drawn, slopes = cv2.projectPoints(ground, pose[:3], pose[3:], *lens)
+            miss = np.concatenate([(drawn.reshape(-1, 2) - pixels).ravel() / LEVEL_NOISE,
+                                   _lean(pose) / self.level])
+            table = np.concatenate([slopes[:, :6] / LEVEL_NOISE, _lean_slopes(pose) / self.level])
+            change = np.linalg.lstsq(table, -miss, rcond=None)[0]
+            pose = pose + change
+            if np.abs(change).max() < 1e-6:
+                break
+        return pose[:3, None], pose[3:, None]
+
+    def misplaced(self, seen):
+        """Return {(a, b): True or False} for the pairs of tags in view: is b not where it should
+        be, seen from a? Tags laid in the wrong order give positions that are metres out."""
+        out, tags = {}, sorted(seen)
+        for n, a in enumerate(tags):
+            for b in tags[n + 1:]:
+                one, two = (np.asarray(seen[i], float) for i in (a, b))
+                right = (one[1] + one[2] - one[0] - one[3] + two[1] + two[2] - two[0] - two[3]) / 4
+                up = (one[0] + one[1] - one[2] - one[3] + two[0] + two[1] - two[2] - two[3]) / 4
+                gap = np.linalg.lstsq(np.stack([right, up], axis=1), two.mean(0) - one.mean(0),
+                                      rcond=None)[0] * self.grid.size
+                due = np.subtract(self.grid.centre(b), self.grid.centre(a))
+                out[a, b] = bool(np.linalg.norm(gap - due) > 0.4 * self.grid.spacing)
+        return out
 
 
 def _search(detector, grey):
@@ -152,13 +203,24 @@ def _grow(corners, pixels):
     return corners + pixels * (np.roll(along, 1, axis=0) - along)
 
 
-def _error(turn, shift, slopes, noise):
+def _lean(pose):
+    """Sideways parts of the upward direction, as the camera sees it: 0 when it looks straight down."""
+    return cv2.Rodrigues(pose[:3])[0][:2, 2]
+
+
+def _lean_slopes(pose):
+    return np.stack([(_lean(pose + d) - _lean(pose - d)) / 2e-5 for d in np.eye(6) * 1e-5], axis=1)
+
+
+def _error(turn, shift, slopes, noise, level=None):
     """Position error (1 sigma) that corner errors of `noise` pixels would cause."""
     pose = np.concatenate([turn.ravel(), shift.ravel()])
     place = lambda p: -cv2.Rodrigues(p[:3])[0].T @ p[3:]
     change = np.stack([(place(pose + d) - place(pose - d)) / 2e-5 for d in np.eye(6) * 1e-5], axis=1)
-    spread = change @ np.linalg.pinv(slopes.T @ slopes) @ change.T
-    return float(noise * math.sqrt(np.trace(spread)))
+    known = slopes.T @ slopes / noise ** 2
+    if level:
+        known += _lean_slopes(pose).T @ _lean_slopes(pose) / level ** 2
+    return float(math.sqrt(np.trace(change @ np.linalg.pinv(known) @ change.T)))
 
 
 def tag_image(tag, cell=16):
@@ -169,7 +231,7 @@ def tag_image(tag, cell=16):
 
 def save_sheets(path, grid=Grid(), paper="letter", dpi=300):
     """Write a PDF with one tag per page, at true size."""
-    width, height = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}[paper]
+    width, height = PAPER[paper]
     px = lambda mm: round(mm / 25.4 * dpi)
     size = grid.size * 1000
     if size + 20 > width:

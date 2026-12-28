@@ -45,7 +45,6 @@ class Policy:
     """Simulated assumptions, not facts about the M20."""
     link_loss: str = "land"         # hover | land | cut
     link_timeout: float = 1.0
-    gl_one_key: str = "toggle"      # toggle | takeoff-only
     alt_hold: bool = True           # TC only; GL sends its own bit
     max_speed: float = 3.0          # m/s at full stick
     climb_speed: float = 1.0
@@ -82,7 +81,7 @@ class FlightModel:
         elif rose("takeoff") or rose("land"):
             up, down = c.takeoff, c.land
             if up and down:         # GL: one shared bit
-                up = self.mode in ("ground", "landing") or self.policy.gl_one_key == "takeoff-only"
+                up = self.mode in ("ground", "landing")
                 down = not up
             if up and self.mode in ("ground", "landing"):
                 self.pressed = now
@@ -231,9 +230,9 @@ class Config:
     transport: str = "classic"
     variant: str = P.TC
     host: str = "127.0.0.1"
-    control_port: int = 7099
-    rtsp_port: int = 7070
-    native_port: int = 8800
+    control_port: int = P.CONTROL_PORT
+    rtsp_port: int = P.RTSP_PORT
+    native_port: int = P.NATIVE_PORT
     model_id: int = None
     fps: float = None       # 13 when imitating the tested M20, else 20
     quality: int = 50
@@ -628,8 +627,8 @@ def main():
     a.add_argument("--transport", choices=["classic", "native"], default="classic")
     a.add_argument("--variant", choices=[P.TC, P.GL], default=P.TC)
     a.add_argument("--host", default="127.0.0.1", help="address to listen on")
-    a.add_argument("--control-port", type=int, default=7099, help="classic link")
-    a.add_argument("--rtsp-port", type=int, default=7070, help="classic link")
+    a.add_argument("--control-port", type=int, default=P.CONTROL_PORT, help="classic link")
+    a.add_argument("--rtsp-port", type=int, default=P.RTSP_PORT, help="classic link")
     a.add_argument("--model-id", type=int)
     a.add_argument("--fps", type=float, help="default 13 for classic GL, else 20")
     a.add_argument("--quality", type=int, choices=P.QUALITIES[:-1], default=50)
@@ -639,13 +638,12 @@ def main():
     a.add_argument("--no-hud", action="store_true", help="no text in or about the video")
     a.add_argument("--camera", choices=["forward", "down"], default="forward",
                    help="down: over a grid of AprilTags, and print the true position")
-    a.add_argument("--spacing", type=float, default=0.75, help="metres between tags")
-    a.add_argument("--columns", type=int, default=5, help="tags across")
-    a.add_argument("--rows", type=int, default=5, help="tags along")
+    a.add_argument("--spacing", type=float, default=Config.spacing, help="metres between tags")
+    a.add_argument("--columns", type=int, default=Config.columns, help="tags across")
+    a.add_argument("--rows", type=int, default=Config.rows, help="tags along")
     a.add_argument("--first", type=int, default=0, help="number of the far left tag")
     g = a.add_argument_group("simulated assumptions (not measured on a real M20)")
     g.add_argument("--link-loss", choices=["hover", "land", "cut"], default="land")
-    g.add_argument("--gl-one-key", choices=["toggle", "takeoff-only"], default="toggle")
     g.add_argument("--no-alt-hold", action="store_true", help="TC: manual throttle")
     g.add_argument("--speed-scale", type=float, default=1, help="times the usual roll and pitch speed")
     g = a.add_argument_group("harder conditions (repeatable with --seed; classic link)")
@@ -665,10 +663,10 @@ def main():
                  camera=o.camera, spacing=o.spacing, columns=o.columns, rows=o.rows, first=o.first, truth=o.truth,
                  conditions=Conditions(o.wind, o.gusts, o.video_delay, o.video_gaps,
                                        o.frame_loss, o.command_loss, o.avoidance),
-                 policy=Policy(o.link_loss, gl_one_key=o.gl_one_key, alt_hold=not o.no_alt_hold,
+                 policy=Policy(o.link_loss, alt_hold=not o.no_alt_hold,
                                max_speed=Policy.max_speed * o.speed_scale))
     where = (f"rtsp://{o.host}:{o.rtsp_port}/webcam, control UDP {o.control_port}" if o.transport == "classic"
-             else "UDP 8800")
+             else f"UDP {P.NATIVE_PORT}")
     print(f"[drone] {o.transport}/{o.variant} on {o.host}: {where}", flush=True)
     try:
         asyncio.run(FakeDrone(cfg).run())

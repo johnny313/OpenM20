@@ -250,14 +250,17 @@ def test_untested_speed_is_refused():
     assert not f.c.start(3, f.now) and "OUTSIDE" not in f.c.note
 
 
-@pytest.mark.parametrize("gone", [(1.1, 0, 0), (0, 2.6, 0), (0, 0, 0.6)])
-def test_after_a_link_drop_one_press_is_held_back(gone):
-    c = C.Course()
-    c.watch(0.3, 1.9, 0.1, 10)          # normal pauses
-    assert c.may_press(10)
-    c.watch(*gone, 20)
-    assert not c.may_press(21)
-    assert c.may_press(22)              # looked, pressed again
-    c.watch(*gone, 30)
-    assert not c.may_press(31)
-    assert not c.may_press(40)          # too slow: warned again
+def test_tags_out_of_order_stop_and_refuse_stages():
+    f = ready()
+    seen = tags_seen(f.m, f.rng, f.c.locator)
+    a, b = sorted(seen)[:2]
+    swapped = {**seen, a: seen[b], b: seen[a]}
+    assert f.c.start(1, f.now)
+    for _ in range(C.OUT_OF_PLACE - 1):
+        f.c.see(swapped, f.now, f.now, None)
+    assert f.c.stage and not f.c.misplaced          # one bad picture is not enough
+    f.c.see(swapped, f.now, f.now, None)
+    assert f.c.step(f.now, 0) is None and f"{a} and {b}" in f.c.note
+    assert not f.c.start(1, f.now) and f"{a} and {b}" in f.c.note
+    f.c.see(seen, f.now, f.now, None)               # put right
+    assert f.c.start(1, f.now)

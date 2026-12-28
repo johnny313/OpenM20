@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .replay import Replay
-from .tags import CELLS, DICTIONARY, EDGE, Camera, Grid, TagLocator
+from .tags import CELLS, DICTIONARY, EDGE, PAPER, Camera, Grid, TagLocator
 
 MM = {100: 170, 101: 55, 102: 42, 103: 32, 104: 24}     # tag ID -> black square, mm
 CENTRES = {100: (0, 0), 101: (-61, 133.5), 102: (0, 133.5), 103: (46, 133.5), 104: (81, 133.5)}
@@ -34,7 +34,7 @@ def corners_mm(tag):
 
 
 def sheet(paper="letter", dpi=300):
-    width, height = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}[paper]
+    width, height = PAPER[paper]
     px = lambda mm: round(mm / 25.4 * dpi)
     page = Image.new("L", (px(width), px(height)), 255)
     for tag, mm in MM.items():

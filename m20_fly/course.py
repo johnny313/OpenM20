@@ -15,9 +15,11 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from m20_sim.protocol import CENTER
+
 from .control import wrap
 from .flow import Flow
-from .steer import CENTRE, SPEED, Steering, measure
+from .steer import SPEED, Steering, measure
 from .tags import Grid, TagLocator
 from .types import Controls, Frame
 
@@ -27,6 +29,9 @@ HEIGHTS = 2.0, 4.0      # metres
 ASIDE = 0.8             # metres off the line; 3 m up, the tags leave the picture at 0.9
 NO_VIDEO = 1.0          # seconds
 NO_TAG = 1.5            # seconds without any tag, hidden or not
+LEVEL = math.radians(3) # how far from level the drone usually is. On 2026-12-28 two tags in one
+                        # picture showed unrelated tilts, so most of what they showed was noise
+OUT_OF_PLACE = 3        # pictures in which two tags don't match the layout, before we say so
 FRESH = 0.5             # seconds for which a tag counts as in view
 PAGE = 0.14, 0.15, 0.19     # metres a printed page reaches beside, above and below its tag's
                             # centre, with a margin
@@ -37,10 +42,6 @@ NEAR = 0.4              # metres from the target that count as there
 LEG_LIMIT = 60.0        # seconds
 SPEED_RANGE = 0.38 * SPEED, 2.55 * SPEED    # tests/test_course.py covers 0.45 to 2.2; +-15% to measure
 GOOD_FIT = 3.0          # see steer.measure
-
-LOST_VIDEO, LOST_REPLIES, LOST_SENDING = 1.0, 2.5, 0.5     # seconds
-CONFIRM = 3.0           # seconds in which a second press counts as "I looked"
-LOOK = "LINK LOST: may have landed. LOOK before pressing."
 
 # (pitch, seconds). The first two pushes are quick, before wind can carry the drone off the strip.
 PUSHES = ((0, 0.2), (20, 1.2), (0, 0.3), (-20, 1.2), (0, 1), (30, 1.5), (0, 1), (-30, 1.5), (0, 1))
@@ -70,13 +71,12 @@ class Course:
     def __init__(self, log=lambda name, **fields: None, grid=STRIP, locator=None,
                  steering=Steering, flow=Flow):
         self.log, self.grid = log, grid
-        self.locator = locator or TagLocator(grid)
+        self.locator = locator or TagLocator(grid, level=LEVEL)
         self._new_steering, self._new_flow = steering, flow
         self.stage, self.note = None, "press 1 to 7 to start a stage"
         self.speed = self.lag = self.delay = None
         self.fix, self._fix_seen = None, float("-inf")
-        self._seen, self._aside = {}, 0
-        self.may_have_landed, self._warned = False, float("-inf")
+        self._seen, self._aside, self._wrong = {}, 0, {}
 
     # -- stages --
     def rows(self, gap):
@@ -118,6 +118,8 @@ class Course:
         f = self.fix
         if self.stage:
             return "another stage is running"
+        if self.misplaced:
+            return self.misplaced
         if f is None or now - self._fix_seen > FRESH:
             return "no tag in view"
         if not HEIGHTS[0] < f.z < HEIGHTS[1]:
@@ -162,9 +164,25 @@ class Course:
             self.speed, self.lag, self.delay = speed, lag, delay
 
     # -- what the camera sees --
+    @property
+    def misplaced(self):
+        """What is wrong with the way the tags lie, or "". Clears once the pair is seen in place."""
+        for (a, b), times in self._wrong.items():
+            if times >= OUT_OF_PLACE:
+                return f"tags {a} and {b} are out of order or not flat"
+        return ""
+
+    def _check_layout(self, seen):
+        before = self.misplaced
+        for pair, wrong in self.locator.misplaced(seen).items():
+            self._wrong[pair] = self._wrong.get(pair, 0) + 1 if wrong else 0
+        if self.misplaced and self.misplaced != before:
+            self.log("tags misplaced", why=self.misplaced)
+
     def see(self, seen, captured, now, image):
         """Take a new picture and the tags found in it, {ID: corners}."""
         self._seen = seen
+        self._check_layout(seen)
         fix = self.locator.solve(seen, captured)
         if fix:
             self.fix, self._fix_seen = fix, now
@@ -233,6 +251,8 @@ class Course:
     def _unsafe(self, now, video_age):
         if video_age > NO_VIDEO:
             return "no video"
+        if self.misplaced:
+            return self.misplaced
         if now - max(self._fix_seen, self._began) > NO_TAG:
             return "no tag in view"
         if not HEIGHTS[0] < self.fix.z < HEIGHTS[1]:
@@ -250,7 +270,7 @@ class Course:
         left = now - self._began
         for stick, seconds in PUSHES:
             if left < seconds:
-                return Controls(pitch=CENTRE + stick)
+                return Controls(pitch=CENTER + stick)
             left -= seconds
         self._end("", now, done=True)
         return Controls()
@@ -308,24 +328,3 @@ class Course:
         if ahead and way * (state.y - min(ahead, key=lambda y: way * y)) > OVERDUE:
             return "expected tag not found"
         return None
-
-    # -- the take off/land button --
-    def watch(self, video_age, reply_age, send_gap, now):
-        """Notice a link drop in flight. The drone lands itself when it stops hearing us."""
-        lost = ("video" if video_age > LOST_VIDEO else "replies" if reply_age > LOST_REPLIES
-                else "sending" if send_gap > LOST_SENDING else None)
-        if lost:
-            self.cancel(f"link lost ({lost})", now)
-            if not self.may_have_landed:
-                self.log("link lost", what=lost)
-            self.may_have_landed = True
-
-    def may_press(self, now):
-        """Ask before every take off/land press. After a link drop, only a second press counts."""
-        self.cancel("pilot", now)
-        if self.may_have_landed and now - self._warned > CONFIRM:
-            self._warned = now
-            self.log("press held back")
-            return False
-        self.may_have_landed, self._warned = False, float("-inf")
-        return True

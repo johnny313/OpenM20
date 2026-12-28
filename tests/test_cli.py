@@ -125,3 +125,27 @@ def test_manual_flight_with_tag_positions(drone, capsys):
     for f in fixes:
         assert math.dist((f["x"], f["y"], f["z"]), (x, y, z)) < 0.06
         assert (math.degrees(f["heading"]) - yaw + 180) % 360 - 180 == pytest.approx(0, abs=2)
+
+
+def test_manual_warns_before_quitting_after_a_stop_and_a_new_take_off(drone, monkeypatch):
+    d, seen = drone(variant=P.GL, model_id=101), []
+
+    class Scripted(cli.Window):
+        """Presses each key once its condition holds."""
+        steps = [("space", lambda: d.model.last_command), ("x", lambda: d.model.mode == "flying"),
+                 ("space", lambda: d.model.mode == "ground" and time.monotonic() - seen[-1][1] > 2.2),
+                 ("escape", lambda: d.model.mode == "flying"),
+                 ("space", lambda: time.monotonic() - seen[-1][1] > 0.5),
+                 ("escape", lambda: d.model.mode == "ground")]
+
+        def pressed(self):
+            super().pressed()
+            assert time.monotonic() - began < 40, f"stuck after {seen}, drone {d.model.mode}"
+            if len(seen) < len(self.steps) and self.steps[len(seen)][1]():
+                seen.append((self.steps[len(seen)][0], time.monotonic()))
+                return [seen[-1][0]]
+            return []
+    began = time.monotonic()
+    monkeypatch.setattr(cli, "Window", Scripted)
+    assert cli.main(["manual", "--no-record", *ports(d)]) == 0
+    assert len(seen) == 6           # the first ESC, in the air, didn't quit

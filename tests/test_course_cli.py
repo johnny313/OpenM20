@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from m20_fly import cli, course
+from m20_fly.pilot import LOOK
 from m20_fly.replay import Replay
 from m20_sim import protocol as P
 
@@ -19,9 +20,9 @@ def no_screen(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
 
 
-def fly(monkeypatch, d, plan):
+def fly(monkeypatch, d, plan, first=lambda tap, until: None):
     """Run `course` while plan(tap, hold, free, until, flight) presses keys. Return its log."""
-    problems, flights = [], []
+    problems, flights, over, pilots = [], [], threading.Event(), []
 
     def until(condition, seconds=10):
         end = time.monotonic() + seconds
@@ -40,6 +41,7 @@ def fly(monkeypatch, d, plan):
         tap = lambda key: (hold(key), free(key))
         try:
             until(lambda: flights and flights[0].fix is None and d.viewers)
+            first(tap, until)
             tap("space")
             until(lambda: d.model.mode == "flying")
             hold("w")
@@ -50,22 +52,31 @@ def fly(monkeypatch, d, plan):
         except AssertionError as e:
             problems.append(str(e))
         tap("escape")
-        time.sleep(0.5)
-        tap("escape")
+        if not over.wait(0.5):          # a late key would reach the next test's window
+            tap("escape")
 
     class Window(cli.Window):
         def __init__(self, title):
             super().__init__(title)
-            threading.Thread(target=pilot, daemon=True).start()
+            pilots.append(threading.Thread(target=pilot, daemon=True))
+            pilots[0].start()
 
     class Kept(course.Course):
         def __init__(self, *a):
             super().__init__(*a)
             flights.append(self)
+
+    class Button(cli.Pilot):
+        def __init__(self, *a):
+            super().__init__(*a)
+            flights[0].pilot = self
+    monkeypatch.setattr(cli, "Pilot", Button)
     monkeypatch.setattr(cli, "Window", Window)
     monkeypatch.setattr(cli, "Course", Kept)
     code = cli.main(["course", "--control-port", str(d.cfg.control_port),
                      "--rtsp-port", str(d.cfg.rtsp_port)])
+    over.set()
+    pilots[0].join(5)
     assert not problems and code == 0
     run = next(Path("runs").iterdir())
     assert "Code:" in (run / "notes.md").read_text()
@@ -78,7 +89,7 @@ def strip(drone, **kw):
                  rows=g.rows, spacing=g.spacing, first=g.first, truth="truth.jsonl", **kw)
 
 
-def test_takeover_and_one_way_link_drop(drone, monkeypatch, capsys):
+def test_takeover_and_link_drop(drone, monkeypatch, capsys):
     d = strip(drone)
 
     def plan(tap, hold, free, until, flight):
@@ -94,10 +105,10 @@ def test_takeover_and_one_way_link_drop(drone, monkeypatch, capsys):
         free("up")
         tap("3")
         until(lambda: flight.stage)
-        d._flight = d._video = lambda _: None   # it stops hearing us; replies still arrive
+        d._flight = d._video = d._replies = lambda _: None      # the radio link is gone
         until(lambda: d.model.mode == "ground", 12)
-        assert flight.may_have_landed and not flight.stage
-        del d._flight, d._video
+        assert flight.pilot.may_have_landed and not flight.stage
+        del d._flight, d._video, d._replies
         time.sleep(2)
         tap("space")
         time.sleep(2)
@@ -105,9 +116,97 @@ def test_takeover_and_one_way_link_drop(drone, monkeypatch, capsys):
     _, events = fly(monkeypatch, d, plan)
     names = [e["event"] for e in events]
     whys = [e["why"] for e in events if e["event"] == "stage end"]
-    assert whys[:2] == ["", "pilot"] and whys[2] in ("no video", "link lost (video)")
+    assert whys[:2] == ["", "pilot"] and whys[2] in ("no video", "link lost (replies)")
     assert "link lost" in names and "press held back" in names and names.count("toggle") == 1
-    assert course.LOOK.startswith("LINK LOST")
+    assert LOOK.startswith("LINK LOST")
+
+
+def test_lost_video_does_not_stop_a_landing(monkeypatch, drone):
+    """As on 2026-12-28: the video goes, the drone flies on, and the first press must land it."""
+    d = strip(drone)
+
+    def plan(tap, hold, free, until, flight):
+        tap("1")
+        until(lambda: flight.stage)
+        d._video = lambda _: None
+        until(lambda: not flight.stage, 3)
+        time.sleep(3)
+        assert d.model.mode == "flying" and not flight.pilot.may_have_landed
+        tap("space")
+        until(lambda: d.model.mode == "ground", 8)
+    _, events = fly(monkeypatch, d, plan)
+    names = [e["event"] for e in events]
+    assert names.count("toggle") == 2 and "press held back" not in names and "link lost" not in names
+    assert any(e["event"] == "video lost" and "no video" in e["why"] for e in events)
+
+
+def test_camera_keys_work_only_on_the_ground(monkeypatch, drone):
+    d = strip(drone)
+    asked = lambda: [data for data in sent if data[:1] in (b"\6", b"\x09")]
+    sent, send = [], cli.Link._send
+    monkeypatch.setattr(cli.Link, "_send", lambda self, data: (sent.append(data), send(self, data)))
+
+    def first(tap, until):
+        for n, key in enumerate("cvc", 1):
+            tap(key)
+            until(lambda: len(asked()) == n)
+            time.sleep(1.5)                     # the video reconnects
+            until(lambda: d.viewers)
+
+    def plan(tap, hold, free, until, flight):
+        tap("c")
+        time.sleep(0.5)
+        until(lambda: flight.fix)               # and pictures still arrive
+        tap("space")
+        until(lambda: d.model.mode == "ground")
+    _, events = fly(monkeypatch, d, plan, first)
+    assert asked() == [b"\x06\x02", b"\x09\x02", b"\x06\x01"]
+    assert [(e["what"], e["number"]) for e in events if e["event"] == "switch"] == [
+        ("camera", 2), ("screen", 2), ("camera", 1)]
+    assert any(e["event"] == "fix" for e in events)
+
+
+def test_after_an_emergency_stop_it_knows_that_it_flies_again(monkeypatch, drone):
+    d, sent, send = strip(drone), [], cli.Link._send
+    monkeypatch.setattr(cli.Link, "_send", lambda self, data: (sent.append(data), send(self, data)))
+
+    def plan(tap, hold, free, until, flight):
+        tap("x")
+        until(lambda: d.model.mode == "ground")
+        time.sleep(2.2)                         # the link refuses a press this soon after a stop
+        tap("space")
+        until(lambda: d.model.mode == "flying")
+        tap("c")
+        until(lambda: "only on the ground" in flight.pilot.note, 1)
+        tap("escape")
+        time.sleep(0.5)
+        assert "FLYING" in flight.pilot.note and not flight.pilot.quit
+        assert d.model.mode == "flying"
+        tap("space")
+        until(lambda: d.model.mode == "ground")
+    fly(monkeypatch, d, plan)
+    assert not [data for data in sent if data[:1] == b"\6"]
+
+
+def test_failing_vision_leaves_the_pilot_in_control(monkeypatch, drone):
+    d = strip(drone)
+
+    def plan(tap, hold, free, until, flight):
+        tap("1")
+        until(lambda: flight.stage)
+
+        def fail(image):
+            raise RuntimeError("broken")
+        flight.locator.detect = fail
+        until(lambda: not flight.stage, 2)
+        hold("up")
+        until(lambda: d.model.controls.pitch == 173, 1)
+        free("up")
+        tap("space")
+        until(lambda: d.model.mode == "ground")
+    _, events = fly(monkeypatch, d, plan)
+    assert [e["why"] for e in events if e["event"] == "stage end"] == ["vision failed"]
+    assert sum(e["event"] == "vision failed" for e in events) == 1
 
 
 @pytest.mark.slow

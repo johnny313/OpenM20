@@ -18,8 +18,9 @@ import select
 import sys
 import time
 
-from m20_fly.link import CONTROL_PORT, PRESS, Link
+from m20_fly.link import PRESS, Link
 from m20_fly.record import Recorder
+from m20_sim.protocol import CONTROL_PORT
 
 LOCAL = "127.0.0.1", "localhost"
 

@@ -19,18 +19,23 @@ most of them, while all of them count for the safety limits and for judging the 
 
 Between tags the code follows the ground in the picture, so it notices gusts. The pages of
 ignored tags are masked out, or tracking would get help that bare ground doesn't give. Fly over
-something with texture, such as grass or gravel; a plain, smooth floor may not work.
+asphalt, not gravel. The drone can't send pictures over 32 kB and closes the video instead. Gravel
+gives 28 kB or more, asphalt about 17 kB; the window shows the size and says TOO BIG. Keep the strip
+2 m or more from any gravel. A perfectly plain floor may be too smooth for tracking.
 
 A stage ends with the sticks centred and "You have control" if video stops for 1 s, no tag
 is seen for 1.5 s, height leaves 2 to 4 m, the drone is over 0.8 m off the line, or an expected
-tag hasn't shown up 1 m past where it should be. Failing stages 6 and 7 is a result, not a fault.
+tag hasn't shown up 1 m past where it should be. It also ends, and none will start, while the window
+says CHECK THE TAGS: two tags in view don't lie as they should. Failing stages 6 and 7 is a result, not a fault.
 
 ## If it says LINK LOST
 
 The drone lands itself when the link drops. Take off and land are the same button, so
 pressing it after that would make it **take off again**. The first press is therefore held
-back. **Look at the drone**, and press again within 3 s only if it is flying. Video also
-pauses in normal flight, so expect a false warning now and then.
+back. **Look at the drone**, and press again within 10 s only if it is flying.
+
+**NO VIDEO** is different: the drone usually flies on, any stage ends, and SPACE lands at once.
+Watch the drone, not the window. If it has already landed, don't press SPACE.
 
 ## Prepare
 
@@ -38,9 +43,12 @@ pauses in normal flight, so expect a false warning now and then.
    position printed on them. To print them again:
    `python -m m20_fly.cli sheets strip.pdf --columns 1 --rows 8 --spacing 0.75 --first 16`.
    Print at 100% on matte paper and check that a black square is 170 mm wide.
-2. Lay them in one straight line, flat and weighted down: tag 23 at the start, then 22, 21, 20,
+2. Tape each one flat to something stiff. Prefer shade or cloud: in bright sun the white paper
+   spreads over the black, and heights read about 4% too high.
+3. Lay them in one straight line, flat and weighted down: tag 23 at the start, then 22, 21, 20,
    19, 18, 17, and 16 at the far end, 0.75 m between centres, every arrow pointing to the far
    end. Run a string or tape along the middle, and check that tags 23 and 16 are 5.25 m apart.
+   Tape down all four edges: wind folded a page over on 2026-12-28.
 
 ## In the simulator
 
@@ -57,8 +65,16 @@ Afterwards move `truth.jsonl`, the simulator's true position, into the new folde
 First, **propellers off**:
 
 - Press take off, then emergency stop (X). Do the motors stop?
-- Hold the drone over the strip at 2 to 4 m, or prop it up, and start stage 3 after stage 2.
-  Do the sticks it asks for (`nav` in `events.jsonl`) point back to the middle?
+- The camera starts facing forward. Press C, wait 2 s, and see whether it now looks down; if not,
+  try V. Each key switches back on the next press. They are the app's own commands, but untried on
+  this drone, and work only on the ground.
+- Motors off, hold the drone level about 1.5 m above tag 19, camera down, front towards tag 16.
+  In the window, does x rise when you move it to its right, y when you move it forward, and
+  the height when you lift it?
+- Still with the motors off, carry the drone along the whole strip, 2.5 to 3 m up if you can, so that
+  two tags at a time are in the picture. Do all eight numbers appear, without CHECK THE TAGS? It can
+  only judge tags that it sees together.
+- Is the picture size in the window well under 28 kB when you hold the drone over the surface?
 - `python -m pytest -q tests/test_link.py -m slow` passes on the laptop you will use.
 
 Then fly: near-calm air, clear flat ground, people kept back, local rules checked, camera
@@ -67,11 +83,15 @@ straight down. One person flies and one watches.
 1. Keep the laptop lid open: a sleeping laptop drops the link. On a Mac, prevent idle sleep with
    `caffeinate -di python -m m20_fly.cli course --host 192.168.1.1`; elsewhere leave out
    `caffeinate -di`.
-2. SPACE to take off, W to climb to about 3 m, line up over the middle, facing tag 16.
+2. Turn the camera down with the key that worked. SPACE to take off, W to climb to about 3 m,
+   line up over the middle, facing tag 16.
+   Tap the right and up arrows first: x must rise, then y. If either falls, land, because the
+   code would steer the wrong way.
 3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 23,
    where stage 4 ends. Go on only if the last stage looked controlled, and land if
    stage 2 says the speed is outside what was tested.
-4. Land by 7 minutes, whatever is left.
+4. **Land by 3 minutes**, whatever is left, until we know why the drone fell on 2026-12-28, 232 s after
+   take off, with the sticks centred and the link working.
 
 ## Afterwards
 
@@ -87,6 +107,8 @@ Fill in `notes.md` in the run's folder and **back the folder up the same day**; 
 | `stage`, `stage end` | which rows it could use; whether it finished, or why not |
 
 **Trust `nav` over `fix`.** In the simulator one tag alone puts the drone about 25 cm out, and
-two in a line about 9 cm, because a small tilt looks like a small move. The steering's own position,
+two in a line about 9 cm, because a small tilt looks like a small move. On the real drone one tag was
+far worse, typically 40 cm, so the code now expects the drone to be within about 3 degrees of level.
+A steady lean of 5 degrees at 3 m then reads as up to 25 cm. The steering's own position,
 which blends tags with ground tracking, was typically 2 to 11 cm out. `found` includes the error of
 the tag that reappeared. One flight gives a first estimate, not proof of reliability.

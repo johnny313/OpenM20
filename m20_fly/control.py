@@ -12,6 +12,8 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
+from m20_sim.protocol import CENTER
+
 from .link import STALE_AFTER
 from .types import Controls, State
 
@@ -117,7 +119,7 @@ class Controller:
             units[axis] = self._stick(axis, speed[axis], want[axis] / fast - air[axis], c.velocity_gain)
 
         self._sent.append((now, units))
-        return Controls(**{axis: 128 + u for axis, u in units.items()})
+        return Controls(**{axis: CENTER + u for axis, u in units.items()})
 
     def _stick(self, axis, speed, want, gain):
         a = getattr(self.config, axis)

@@ -9,10 +9,11 @@ from dataclasses import replace
 
 import numpy as np
 
+from m20_sim.protocol import CENTER
+
 from .control import Config, Controller, Target
 from .estimator import Estimator
 
-CENTRE = 128
 SPEED = 3 / 127         # m/s per stick unit; the simulator's, invented. `measure` finds the real one
 LAG = 0.4               # seconds for the speed to build up
 DELAY = 0.0             # seconds before the video shows any answer to the sticks
@@ -54,7 +55,7 @@ class Steering:
         """Controls to fly to `target`, (x, y, heading). Height is left to the drone."""
         x, y, heading = target
         c = self.controller.update(state, Target(x, y, state.z, heading), self.estimator.drift)
-        return replace(c, throttle=CENTRE)
+        return replace(c, throttle=CENTER)
 
 
 def measure(sent, fixes, motions=()):
@@ -71,8 +72,8 @@ def measure(sent, fixes, motions=()):
     at = np.clip(np.searchsorted([t for t, _ in sent], times, "right") - 1, 0, None)
     seen = np.array([f.time for f in fixes])
     heading = np.interp(times, seen, np.unwrap([f.heading for f in fixes]))
-    forward = np.array([c.pitch - CENTRE for _, c in sent], float)[at]
-    right = np.array([c.roll - CENTRE for _, c in sent], float)[at]
+    forward = np.array([c.pitch - CENTER for _, c in sent], float)[at]
+    right = np.array([c.roll - CENTER for _, c in sent], float)[at]
     push = np.stack(to_ground(forward, right, heading))
     if not np.abs(push).any():
         return None

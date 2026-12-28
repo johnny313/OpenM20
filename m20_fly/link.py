@@ -11,12 +11,12 @@ from dataclasses import replace
 
 from m20_sim import protocol as P
 
-CONTROL_PORT = 7099
 FRAME_EVERY = 0.05
 HEARTBEAT_EVERY = 1.0
 STALE_AFTER = 0.3       # centre the sticks when the caller has been silent this long
 LATE = 0.06             # a gap between frames longer than this is counted
 STALL = 0.1             # and one longer than this is kept in `stalls`
+NO_REPLY = 2.5          # no reply this long: the link is lost. Gaps of 2 s are normal
 PRESS = 1.0             # how long a button is held, as in the app
 PRESS_GAP = 1.0         # minimum release before the next press
 
@@ -28,11 +28,11 @@ class Link:
     `on_packet(outgoing, data, time)` sees every packet, from the link's threads.
     """
 
-    def __init__(self, host="127.0.0.1", port=CONTROL_PORT, flight=True, on_packet=None):
+    def __init__(self, host="127.0.0.1", port=P.CONTROL_PORT, flight=True, on_packet=None):
         self.address, self.flight = (host, port), flight
         self.on_packet = on_packet or (lambda outgoing, data, now: None)
         self.last_reply, self.last_reply_time = None, None
-        self.replies = self.frames_sent = self.send_errors = self.late_frames = 0
+        self.replies = self.frames_sent = self.late_frames = 0
         self.stalls = []        # (time it ended, seconds without a frame)
         self._lock = threading.Lock()
         self._sticks, self._set_time = P.Controls(), float("-inf")
@@ -90,6 +90,12 @@ class Link:
         with self._lock:
             self._stop_time = time.monotonic()
 
+    def switch(self, command, number):
+        """Send the app's camera (6) or screen (9) command, with 1 or 2. Untried on a real M20."""
+        if command not in (6, 9) or number not in (1, 2):
+            raise ValueError("the app only sends 06 or 09 with 1 or 2")
+        self._send(bytes([command, number]))
+
     def current(self, now):
         """What a flight frame sent at `now` contains."""
         with self._lock:
@@ -104,8 +110,8 @@ class Link:
         """Send nothing at all, as if the link broke, but keep listening. For bench tests."""
         self._silent = silent
 
-    def alive(self, within=2.5):
-        """True if a reply came recently. Gaps up to 2 s are normal."""
+    def alive(self, within=NO_REPLY):
+        """True if a reply came recently."""
         return (self.last_reply_time is not None
                 and time.monotonic() - self.last_reply_time < within)
 
@@ -117,7 +123,6 @@ class Link:
         try:
             self._sock.sendto(data, self.address)
         except OSError:             # Wi-Fi is down; the next packet replaces this one
-            self.send_errors += 1
             return
         self.on_packet(True, data, now)
 
