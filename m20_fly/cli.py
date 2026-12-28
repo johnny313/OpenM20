@@ -53,7 +53,7 @@ class Window:
         pygame.init()
         self.screen = pygame.display.set_mode((960, 588))
         pygame.display.set_caption(title)
-        self.font = pygame.font.Font(None, 22)
+        self.font, self.big = pygame.font.Font(None, 22), pygame.font.Font(None, 44)
         self.held = set()
 
     def pressed(self):
@@ -72,7 +72,7 @@ class Window:
                 self.held.clear()       # we won't hear these keys being released
         return new
 
-    def draw(self, image, *lines):
+    def draw(self, image, *lines, alert=""):
         pg = self.pg
         self.screen.fill((25, 25, 25))
         if image is not None:
@@ -81,6 +81,10 @@ class Window:
             self.screen.blit(pg.transform.smoothscale(picture, (960, 528)), (0, 0))
         for i, line in enumerate(lines):
             self.screen.blit(self.font.render(line, True, (235, 235, 235)), (10, 534 + 26 * i))
+        if alert:
+            pg.draw.rect(self.screen, (190, 0, 0), (0, 0, 960, 40 + 40 * alert.count("\n") + 20))
+            for i, line in enumerate(alert.split("\n")):
+                self.screen.blit(self.big.render(line, True, (255, 255, 255)), (16, 14 + 40 * i))
         pg.display.flip()
 
     def close(self):
@@ -300,6 +304,7 @@ def fly(o):
 COURSE_HELP = ("1-7 start a stage   any flight key takes over   SPACE take off or land   "
                "X EMERGENCY STOP   C camera   V screen (both on the ground)   ESC quit")
 SWITCHES = {"c": (6, "camera"), "v": (9, "screen")}
+BIG = 28                    # kB; pictures this large came before nearly every video break
 FLIGHT_KEYS = {"w", "s", "a", "d", "up", "down", "left", "right"}
 
 
@@ -322,7 +327,7 @@ def course(o):
     recorder = Recorder()
     write_notes(recorder.path, o)
     link = Link(o.host, o.control_port, on_packet=recorder.control)
-    video = Video(o.host, o.rtsp_port, on_packet=recorder.video)
+    video = Video(o.host, o.rtsp_port, on_packet=recorder.video, on_change=recorder.event)
     flight = Course(recorder.event, STRIP)
     window = Window(f"OpenM20 course: {o.host}")
     print(COURSE_HELP, *(f"  {n}  {s.name}" for n, s in STAGES.items()), sep="\n", flush=True)
@@ -348,7 +353,7 @@ def course(o):
                             recorder.event("toggle", accepted=ok)
                             note = "take off / land pressed" if ok else "too soon: press ignored"
                         else:
-                            note = "NOT sent. Is it flying? Look, then press SPACE again within 3 s"
+                            note = "SPACE not sent"
                     elif key in SWITCHES:
                         if presses % 2:
                             note = "camera keys work only on the ground"
@@ -383,7 +388,7 @@ def course(o):
                 if presses:                 # before take off a drop doesn't matter
                     replied = link.last_reply_time or began
                     gaps = [gap for _, gap in link.stalls[stalls:]]
-                    flight.watch(video_age, now - replied, max(gaps, default=0), now)
+                    flight.watch(now - replied, max(gaps, default=0), now)
                 stalls = len(link.stalls)
                 link.set(flight.step(now, video_age) or sticks(window.held))
 
@@ -393,9 +398,14 @@ def course(o):
                 fix = flight.fix if video_age < 1 and frame and flight.fix and \
                     flight.fix.time == frame.captured else None
                 status = (f"{'link OK' if link.alive() else 'NO REPLY'}   "
-                          f"{'video OK' if video_age < 1 else 'NO VIDEO'}   {describe(fix)}")
-                window.draw(frame.image if frame else None, status,
-                            f"{LOOK if flight.may_have_landed else said}   {note}")
+                          f"{'video OK' if video_age < 1 else 'NO VIDEO'}   "
+                          f"{video.picture_kb:.0f} kB{' TOO BIG' if video.picture_kb >= BIG else ''}   "
+                          f"{describe(fix)}")
+                alert = (f"{LOOK}\nFlying? Press SPACE {'again' if flight.confirming(now) else 'twice'}"
+                         " to land." if flight.may_have_landed else
+                         "NO VIDEO. Watch the drone. SPACE still lands." if presses % 2 and video_age > 1
+                         else "")
+                window.draw(frame.image if frame else None, status, f"{said}   {note}", alert=alert)
                 time.sleep(0.01)
     finally:
         window.close()

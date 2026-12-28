@@ -19,7 +19,9 @@ most of them, while all of them count for the safety limits and for judging the 
 
 Between tags the code follows the ground in the picture, so it notices gusts. The pages of
 ignored tags are masked out, or tracking would get help that bare ground doesn't give. Fly over
-something with texture, such as grass or gravel; a plain, smooth floor may not work.
+something with some texture, but not gravel: its detail makes pictures of 28 kB or more, and in the
+first real flights the video broke off after such pictures 29 times. The window shows the size and
+says TOO BIG. A plain, smooth floor may not work either.
 
 A stage ends with the sticks centred and "You have control" if video stops for 1 s, no tag
 is seen for 1.5 s, height leaves 2 to 4 m, the drone is over 0.8 m off the line, or an expected
@@ -29,8 +31,10 @@ tag hasn't shown up 1 m past where it should be. Failing stages 6 and 7 is a res
 
 The drone lands itself when the link drops. Take off and land are the same button, so
 pressing it after that would make it **take off again**. The first press is therefore held
-back. **Look at the drone**, and press again within 3 s only if it is flying. Video also
-pauses in normal flight, so expect a false warning now and then.
+back. **Look at the drone**, and press again within 10 s only if it is flying.
+
+**NO VIDEO** is different: the drone usually flies on, any stage ends, and SPACE lands at once.
+Watch the drone, not the window. If it has already landed, don't press SPACE.
 
 ## Prepare
 
@@ -63,6 +67,7 @@ First, **propellers off**:
 - Motors off, hold the drone level about 1.5 m above tag 19, camera down, front towards tag 16.
   In the window, does x rise when you move it to its right, y when you move it forward, and
   the height when you lift it?
+- Is the picture size in the window well under 28 kB when you hold the drone over the surface?
 - `python -m pytest -q tests/test_link.py -m slow` passes on the laptop you will use.
 
 Then fly: near-calm air, clear flat ground, people kept back, local rules checked, camera

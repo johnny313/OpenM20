@@ -97,6 +97,23 @@ def test_video_reconnects(drone):
         assert v.wait(3, newer_than=v.latest()) is not before
 
 
+def test_video_is_back_within_a_second_and_says_why(drone):
+    d, heard = drone(transport="classic", variant=P.GL, model_id=101), []
+    with Video("127.0.0.1", d.cfg.rtsp_port, on_change=lambda what, **kw: heard.append((what, kw))) as v:
+        assert v.wait(5) and v.picture_kb > 1
+        for _ in range(3):
+            for viewer in list(d.viewers):
+                d.loop.call_soon_threadsafe(viewer.writer.close)
+            began, count = time.monotonic(), v.connections
+            while v.connections == count and time.monotonic() < began + 5:
+                time.sleep(0.01)
+            assert v.wait(2, newer_than=v.latest())
+            print(f"back after {time.monotonic() - began:.2f} s")
+            assert time.monotonic() - began < 0.9
+    assert [w for w, _ in heard] == ["video on"] + ["video lost", "video on"] * 3
+    assert "closed" in heard[1][1]["why"] or "reset" in heard[1][1]["why"]
+
+
 def test_a_recording_replays(drone, tmp_path):
     d = drone(transport="classic", variant=P.GL, model_id=101)
     rec = Recorder(tmp_path)

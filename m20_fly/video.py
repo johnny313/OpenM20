@@ -20,6 +20,7 @@ from .types import Frame
 
 RTSP_PORT = 7070
 SILENCE = 3.0           # reconnect after this long without video
+CONNECT, ANSWER, AGAIN = 0.7, 1.5, 0.2     # seconds: a stage survives only 1 s without video
 KEEPALIVE = 30.0
 
 
@@ -180,15 +181,20 @@ class Video(NewestFrame):
     """Live video from the drone or simulator. Reconnects by itself.
 
     `delay` is the camera-to-arrival time when nothing holds a picture up. It is unknown until M3 measures it.
-    `on_packet(data, time)` sees every RTP packet.
+    `on_packet(data, time)` sees every RTP packet. `on_change(what, **details)` hears of every
+    connection made, lost or failed, and why.
     """
 
-    def __init__(self, host="127.0.0.1", port=RTSP_PORT, delay=0.0, on_packet=None):
+    def __init__(self, host="127.0.0.1", port=RTSP_PORT, delay=0.0, on_packet=None,
+                 on_change=None):
         super().__init__()
         self.host, self.port, self.delay = host, port, delay
+        self.on_change = on_change or (lambda what, **details: None)
+        self.picture_kb = 0.0       # size of the newest picture
         self.on_packet = on_packet or (lambda data, now: None)
         self.assembler, self.connections, self.error = Assembler(), 0, None
         self._done, self._again = threading.Event(), threading.Event()
+        self._playing = False
         self._thread = threading.Thread(target=self._run, name="video", daemon=True)
 
     def __enter__(self):
@@ -216,12 +222,17 @@ class Video(NewestFrame):
                 self._session()
             except (OSError, ValueError) as e:
                 self.error = str(e) or type(e).__name__
-            self._done.wait(0.5)
+                self.on_change("video lost" if self._playing else "video failed", why=self.error,
+                               kind=type(e).__name__, picture_kb=round(self.picture_kb, 1))
+            self._playing = False
+            self._done.wait(AGAIN)
 
     def _session(self):
         url = f"rtsp://{self.host}:{self.port}/webcam"
         rtp, rtcp = _port_pair()
-        with rtp, rtcp, socket.create_connection((self.host, self.port), timeout=3) as tcp:
+        with rtp, rtcp, socket.create_connection((self.host, self.port),
+                                                 timeout=CONNECT) as tcp:
+            tcp.settimeout(ANSWER)
             rtsp = _Rtsp(tcp)
             rtsp.ask("OPTIONS", url)
             _, sdp = rtsp.ask("DESCRIBE", url, "Accept: application/sdp")
@@ -235,6 +246,8 @@ class Video(NewestFrame):
             rtsp.session = headers.get("session", "").split(";")[0]
             rtsp.ask("PLAY", url + "/", "Range: npt=0.000-")
             self.connections += 1
+            self._playing = True
+            self.on_change("video on")
             self.error = None
             try:
                 self._receive(rtp, rtcp, tcp, rtsp, url)
@@ -263,6 +276,7 @@ class Video(NewestFrame):
                     heard = now
                     self.on_packet(data, now)
                     if done := self.assembler.add(data, now):
+                        self.picture_kb = len(done[0]) / 1000
                         self._publish(done[0], done[1] - self.delay, now)
             if now - heard > SILENCE:
                 raise ConnectionError(f"no video for {SILENCE:.0f} s")

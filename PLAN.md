@@ -153,7 +153,7 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 | Commanded and observed motion disagree for 1 s | `BLOCKED`: centre sticks; land if not clear in 5 s |
 | Outside geofence, sticks at limit 2 s (wind), or 5 min flown | Land |
 | Still flying after a landing attempt | Hand over to the pilot |
-| Link lost, in `course`: no video 1 s, no replies 2.5 s, or nothing sent 0.5 s | Centre the sticks; the pilot must look before pressing the button |
+| Link lost, in `course`: no replies 2.5 s, or nothing sent 0.5 s | Centre the sticks; the pilot must look before pressing the button |
 | Imminent danger | Emergency stop key; probably drops the drone |
 
 Never send "land" when we believe the drone is down, because it would take off. Wait 5 s for visual evidence before pressing the toggle again.

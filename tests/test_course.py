@@ -250,14 +250,17 @@ def test_untested_speed_is_refused():
     assert not f.c.start(3, f.now) and "OUTSIDE" not in f.c.note
 
 
-@pytest.mark.parametrize("gone", [(1.1, 0, 0), (0, 2.6, 0), (0, 0, 0.6)])
+@pytest.mark.parametrize("gone", [(2.6, 0), (0, 0.6)])
 def test_after_a_link_drop_one_press_is_held_back(gone):
     c = C.Course()
-    c.watch(0.3, 1.9, 0.1, 10)          # normal pauses
+    c.watch(1.9, 0.1, 10)          # normal pauses
     assert c.may_press(10)
     c.watch(*gone, 20)
     assert not c.may_press(21)
     assert c.may_press(22)              # looked, pressed again
     c.watch(*gone, 30)
     assert not c.may_press(31)
-    assert not c.may_press(40)          # too slow: warned again
+    assert c.may_press(39)              # the pilot has 10 s to look
+    c.watch(*gone, 50)
+    assert not c.may_press(51)
+    assert not c.may_press(62)          # too slow: warned again
