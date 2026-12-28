@@ -16,6 +16,7 @@ from m20_sim.conditions import Weather
 from m20_sim.sim import FlightModel, Policy
 
 GRID = C.STRIP
+START = GRID.rows - 1       # the row where the strip starts
 
 
 def tags_seen(m, rng, locator):
@@ -124,6 +125,8 @@ def test_every_stage_in_all_conditions(scale, wind):
     late = np.array([t[:2] for t in f.track[begin + 800:]])
     assert np.hypot(*late.T).max() < 0.35
     for number in (4, 5, 6, 7):
+        f.m.x, f.m.y = 0.0, 0.0 if number == 4 else f.c.row_y(START)     # the pilot lines up
+        f.run(0.6)
         begin = len(f.track)
         end = f.stage(number)
         path = np.array([t[:2] for t in f.track[begin:]])
@@ -134,7 +137,7 @@ def test_every_stage_in_all_conditions(scale, wind):
                                                             "too far off the line", "no tag in view")
         if not end["done"]:
             assert f.c.step(f.now, 0) is None       # the pilot has it
-            f.m.x, f.m.y = 0.0, f.c.row_y(11)
+            f.m.x, f.m.y = 0.0, f.c.row_y(START)
             f.run(0.6)
 
 
@@ -146,14 +149,14 @@ def test_hidden_tags_never_reach_the_steering():
             used.append(f.tag_ids)
             super().fix(f, now)
     f = ready(steering=Spy)
-    f.m.x, f.m.y = 0.0, f.c.row_y(11)
+    f.m.x, f.m.y = 0.0, f.c.row_y(START)
     f.run(0.6)
     used.clear()
     assert f.stage(7)["done"]
-    assert {i for ids in used for i in ids} == {0, 1, 22, 23}
+    assert {i for ids in used for i in ids} == {0, START}
 
 
-@pytest.mark.parametrize("x, y, yaw", [(0, -2.9, 0), (0.35, -1.2, 0.1), (-0.5, 0.8, -0.2), (0.1, 2.0, 0)])
+@pytest.mark.parametrize("x, y, yaw", [(0, -1.9, 0), (0.35, -1.2, 0.1), (-0.5, 0.8, -0.2), (0.1, 1.9, 0)])
 def test_hidden_pages_are_not_tracked(x, y, yaw):
     """Tracking must see bare ground where a hidden tag lies, even one cut off by the edge."""
     kept = []
@@ -166,7 +169,7 @@ def test_hidden_pages_are_not_tracked(x, y, yaw):
     c = C.Course(flow=Spy)
     c.speed, c.lag, c.delay = SPEED, 0.4, 0.0
     image = view(x, y, 3.0, yaw, grid=GRID)
-    begin = view(0, GRID.centre(22)[1], 3.0, 0.0, grid=GRID)
+    begin = view(0, GRID.centre(START)[1], 3.0, 0.0, grid=GRID)
     c.see(c.locator.detect(begin), 0, 0, begin)
     assert c.start(7, 0), c.note
     c.see(c.locator.detect(image), 0.1, 0.1, image)
@@ -175,7 +178,7 @@ def test_hidden_pages_are_not_tracked(x, y, yaw):
     different = np.abs(image.astype(int) - bare).max(axis=2) > 30
     near_ends = c.locator.camera.matrix @ np.array([[math.cos(yaw), -math.sin(yaw), 0],
                                                     [-math.sin(yaw), -math.cos(yaw), 0], [0, 0, -1.0]])
-    for tag in (0, 1, 22, 23, "middle"):        # those may be tracked; the bare picture has one too
+    for tag in (0, START, "middle"):        # those may be tracked; the bare picture has one too
         px, py = (0, 0) if tag == "middle" else GRID.centre(tag)
         p = near_ends @ (px - x, py - y, -3.0)
         column, row = p[:2] / p[2]
@@ -189,7 +192,7 @@ def test_hidden_pages_are_not_tracked(x, y, yaw):
 def test_no_tracking_when_the_hidden_pages_cannot_be_placed():
     c = C.Course(flow=Tracker)
     c.speed, c.lag, c.delay = SPEED, 0.4, 0.0
-    begin = view(0, GRID.centre(22)[1], 3.0, 0.0, grid=GRID)
+    begin = view(0, GRID.centre(START)[1], 3.0, 0.0, grid=GRID)
     c.see(c.locator.detect(begin), 0, 0, (0, 0, 3, 0))
     assert c.start(7, 0)
     c.see(c.locator.detect(begin), 0.1, 0.1, (0, 0, 3, 0))
@@ -200,12 +203,12 @@ def test_no_tracking_when_the_hidden_pages_cannot_be_placed():
 
 def test_a_tag_that_never_shows_up_ends_the_stage():
     f = ready()
-    f.m.x, f.m.y = 0.0, f.c.row_y(11)
+    f.m.x, f.m.y = 0.0, f.c.row_y(START)
     f.run(0.6)
-    f.c._allowed = lambda seen: {i: c for i, c in seen.items() if i in (22, 23)}
+    f.c._allowed = lambda seen: {i: c for i, c in seen.items() if i == START}
     end = f.stage(6)
     assert not end["done"] and end["why"] == "expected tag not found"
-    assert f.m.y < f.c.row_y(6) + 1.6       # it didn't fly on for long
+    assert f.m.y < f.c.row_y(START - 4) + 1.6       # it didn't fly on for long
 
 
 def test_limits_hand_over_to_the_pilot():
@@ -219,7 +222,7 @@ def test_limits_hand_over_to_the_pilot():
         return f.events[-1][1]["why"]
     assert stopped(lambda f: setattr(f, "seeing", False)) == "no video"
     assert stopped(lambda f: setattr(f.m, "z", 4.6)).startswith("height")
-    assert stopped(lambda f: setattr(f.m, "x", 1.08)) == "too far off the line"
+    assert stopped(lambda f: setattr(f.m, "x", 0.85)) == "too far off the line"
     assert stopped(lambda f: setattr(f.m, "y", 20.0)) == "no tag in view"
     assert stopped(lambda f: f.c.cancel("pilot", f.now)) == "pilot"
 
@@ -234,7 +237,7 @@ def test_stages_refuse_a_bad_start():
     f.m.yaw = 40
     f.run(0.6)
     assert not f.c.start(3, f.now) and "turn" in f.c.note
-    f.m.z, f.m.y, f.m.yaw = 1.5, f.c.row_y(11), 0
+    f.m.z, f.m.y, f.m.yaw = 1.5, f.c.row_y(START), 0
     f.run(0.6)
     assert not f.c.start(1, f.now) and "height" in f.c.note
 

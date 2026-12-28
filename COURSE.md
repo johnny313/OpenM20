@@ -13,16 +13,16 @@ most of them, while all of them count for the safety limits and for judging the 
 | 2 | Short pushes forward and back | none: measures speed, needed by the rest |
 | 3 | Hold position over the middle, 20 s | all |
 | 4 | Fly the strip and back | all |
-| 5 | Same | every 1.2 m |
+| 5 | Same | every 1.5 m |
 | 6 | Same | every 3.0 m |
-| 7 | Same | only the ends, 6.6 m apart |
+| 7 | Same | only the ends, 5.25 m apart |
 
 Between tags the code follows the ground in the picture, so it notices gusts. The pages of
 ignored tags are masked out, or tracking would get help that bare ground doesn't give. Fly over
 something with texture, such as grass or gravel; a plain, smooth floor may not work.
 
 A stage ends with the sticks centred and "You have control" if video stops for 1 s, no tag
-is seen for 1.5 s, height leaves 2 to 4 m, the drone is over 1 m off the line, or an expected
+is seen for 1.5 s, height leaves 2 to 4 m, the drone is over 0.8 m off the line, or an expected
 tag hasn't shown up 1 m past where it should be. Failing stages 6 and 7 is a result, not a fault.
 
 ## If it says LINK LOST
@@ -34,17 +34,18 @@ pauses in normal flight, so expect a false warning now and then.
 
 ## Prepare
 
-1. Print the strip: `python -m m20_fly.cli sheets strip.pdf --columns 2 --rows 12 --spacing 0.6`.
+1. Print 8 tags: `python -m m20_fly.cli sheets strip.pdf --columns 1 --rows 8 --spacing 0.75`.
+   Any earlier print of tags 0 to 7 at the same size works too: ignore the position printed on it.
    Print at 100% on matte paper and check that a black square is 170 mm wide.
-2. Lay it out flat and weighted down: tags 0 and 1 at the far end, 22 and 23 at the start,
-   0.6 m between centres, every arrow pointing to the far end. Check the 6.6 m length and
-   both diagonals with a tape measure.
+2. Lay them in one straight line, flat and weighted down: tag 7 at the start, then 6, 5, 4, 3, 2,
+   1, and 0 at the far end, 0.75 m between centres, every arrow pointing to the far end. Run a
+   string or tape along the middle, and check that tags 7 and 0 are 5.25 m apart.
 
 ## In the simulator
 
 ```bash
 python -m m20_sim.sim --transport classic --variant gl --model-id 101 --camera down \
-    --columns 2 --rows 12 --spacing 0.6 --video-delay 0.2 --wind 0.07 --truth truth.jsonl
+    --columns 1 --rows 8 --spacing 0.75 --video-delay 0.2 --wind 0.07 --truth truth.jsonl
 python -m m20_fly.cli course        # in a second terminal
 ```
 
@@ -65,9 +66,9 @@ straight down. One person flies and one watches.
 1. Keep the laptop lid open: a sleeping laptop drops the link. On a Mac, prevent idle sleep with
    `caffeinate -di python -m m20_fly.cli course --host 192.168.1.1`; elsewhere leave out
    `caffeinate -di`.
-2. SPACE to take off, W to climb to about 3 m, line up over the middle, facing tags 0 and 1.
-3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tags 22
-   and 23, where stage 4 ends. Go on only if the last stage looked controlled, and land if
+2. SPACE to take off, W to climb to about 3 m, line up over the middle, facing tag 0.
+3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 7,
+   where stage 4 ends. Go on only if the last stage looked controlled, and land if
    stage 2 says the speed is outside what was tested.
 4. Land by 7 minutes, whatever is left.
 
@@ -84,5 +85,5 @@ Fill in `notes.md` in the run's folder and **back the folder up the same day**; 
 | `measured` | speed, lag, delay and drift from stage 2 |
 | `stage`, `stage end` | which rows it could use; whether it finished, or why not |
 
-In the simulator these positions are about 3 cm off with two rows in view and 7 cm with one,
+In the simulator these positions are about 3 cm off with two tags in view and 7 cm with one,
 so judge errors of that size with care. One flight gives a first estimate, not proof of reliability.

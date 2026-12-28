@@ -128,7 +128,7 @@ def test_the_whole_flight(drone, monkeypatch):
 
         for number in range(1, 8):
             nudge("x", "left", "right", 0)
-            nudge("y", "down", "up", 0 if number < 5 else flight.row_y(11))
+            nudge("y", "down", "up", 0 if number < 5 else flight.row_y(course.STRIP.rows - 1))
             tap(str(number))
             until(lambda: flight.stage, 3)
             until(lambda: not flight.stage, 100)
@@ -155,8 +155,8 @@ def test_the_whole_flight(drone, monkeypatch):
     when = np.array([e["time"] - e["age"] for e in fixes]) - 0.2        # the video delay
     wrong = [np.array([e[k] for e in fixes]) - np.interp(when, column("time"), column(k)) for k in "xy"]
     miss = np.hypot(*wrong)
-    several = np.array([len(e["tags"]) > 2 for e in fixes])     # else one row: tilt is a guess
-    print(f"{len(fixes)} fixes, median error {np.median(miss[several]) * 100:.1f} cm with two rows in "
+    several = np.array([len(e["tags"]) > 1 for e in fixes])     # with one, tilt is a guess
+    print(f"{len(fixes)} fixes, median error {np.median(miss[several]) * 100:.1f} cm with two tags in "
           f"view ({several.mean():.0%}), {np.median(miss[~several]) * 100:.1f} cm with one")
     assert np.median(miss[several]) < 0.05 and np.median(miss[~several]) < 0.2
     assert ends[0]["time"] - ends[0]["seconds"] > truth[0]["time"]

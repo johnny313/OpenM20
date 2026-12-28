@@ -18,6 +18,7 @@ LAG = 0.4               # seconds for the speed to build up
 DELAY = 0.0             # seconds before the video shows any answer to the sticks
 STEP = 0.02
 LEAST_NOISE = 0.03      # metres, the least error a fix is given when measuring
+TRACK_NOISE = 0.01      # metres, the error of ground tracking from one picture to the next
 
 
 def to_ground(forward, right, heading):
@@ -56,8 +57,8 @@ class Steering:
         return replace(c, throttle=CENTRE)
 
 
-def measure(sent, fixes):
-    """Fit how the drone answered the sticks, from [(time, Controls)] and [PoseFix].
+def measure(sent, fixes, motions=()):
+    """Fit how the drone answered the sticks, from [(time, Controls)], [PoseFix] and [Motion].
 
     Returns (m/s per stick unit, lag, delay, steady drift (x, y), misfit), or None. The
     delay includes the video's. The misfit is 1 when the fixes are as good as they claim.
@@ -84,17 +85,30 @@ def measure(sent, fixes):
         trail[:, :, i] = moved
     place, best = np.concatenate([[f.x for f in fixes], [f.y for f in fixes]]), None
     trust = 1 / np.maximum([f.error for f in fixes] * 2, LEAST_NOISE)
+    # Ground tracking adds the distance moved between pictures: one tag alone is a noisy guide.
+    motions = [m for m in motions if m.start >= seen[0] and m.end <= seen[-1]]
+    start, end = np.array([(m.start, m.end) for m in motions]).reshape(-1, 2).T
+    height = np.interp(end, seen, [f.z for f in fixes])
+    went = np.concatenate(to_ground(np.array([m.forward for m in motions]) * height,
+                                    np.array([m.right for m in motions]) * height,
+                                    np.interp(end, times, heading)))
+    place, trust = np.append(place, went), np.append(trust, np.full(len(went), 1 / TRACK_NOISE))
+    took, still = end - start, np.zeros(len(motions))
     one, t, none = np.ones(len(seen)), seen - seen[0], np.zeros(len(seen))
     for k, lag in enumerate(lags):
         for delay in np.arange(0, 0.65, 0.05):
             x, y = (np.interp(seen - delay, times, trail[j, k], left=0) for j in (0, 1))
+            dx, dy = (np.interp(end - delay, times, trail[j, k], left=0)
+                      - np.interp(start - delay, times, trail[j, k], left=0) for j in (0, 1))
             table = np.stack([np.concatenate(p) for p in
-                              ((x, y), (t, none), (none, t), (one, none), (none, one))], axis=1)
+                              ((x, y, dx, dy), (t, none, took, still), (none, t, still, took),
+                               (one, none, still, still), (none, one, still, still))], axis=1)
             fit = np.linalg.lstsq(table * trust[:, None], place * trust, rcond=None)[0]
-            total = (((table @ fit - place) * trust) ** 2).sum()
+            miss = ((table @ fit - place) * trust) ** 2
+            total, fixes_miss = miss.sum(), miss[:2 * len(seen)].mean()
             # Short pushes hardly tell lag from speed, so lean towards the lag we expect.
             cost = total + ((lag - LAG) / 0.15) ** 2
             if best is None or cost < best[0]:
                 best = cost, (float(fit[0]), float(lag), float(delay),
-                              (float(fit[1]), float(fit[2])), math.sqrt(total / len(place)))
+                              (float(fit[1]), float(fit[2])), math.sqrt(fixes_miss))
     return best[1]

@@ -21,10 +21,10 @@ from .steer import CENTRE, SPEED, Steering, measure
 from .tags import Grid, TagLocator
 from .types import Controls, Frame
 
-STRIP = Grid(columns=2, rows=12, spacing=0.6)
+STRIP = Grid(columns=1, rows=8, spacing=0.75)       # 5.25 m; tag 0 at the far end
 
 HEIGHTS = 2.0, 4.0      # metres
-ASIDE = 1.0             # metres off the line
+ASIDE = 0.8             # metres off the line; 3 m up, the tags leave the picture at 0.9
 NO_VIDEO = 1.0          # seconds
 NO_TAG = 1.5            # seconds without any tag, hidden or not
 FRESH = 0.5             # seconds for which a tag counts as in view
@@ -43,8 +43,8 @@ CONFIRM = 3.0           # seconds in which a second press counts as "I looked"
 LOOK = "LINK LOST: may have landed. LOOK before pressing."
 
 # (pitch, seconds). The first two pushes are quick, before wind can carry the drone off the strip.
-PUSHES = ((0, 0.3), (20, 1.5), (0, 0.5), (-20, 1.5), (0, 1), (30, 1.5), (0, 1), (-30, 1.5), (0, 1))
-ENOUGH_PUSHES = 4.0     # seconds: both directions done once
+PUSHES = ((0, 0.2), (20, 1.2), (0, 0.3), (-20, 1.2), (0, 1), (30, 1.5), (0, 1), (-30, 1.5), (0, 1))
+ENOUGH_PUSHES = 3.2     # seconds: both directions done once
 
 
 @dataclass(frozen=True)
@@ -59,9 +59,9 @@ STAGES = {
     2: Stage("measure speed", "push"),
     3: Stage("hold position", "hold"),
     4: Stage("strip, all tags", "fly"),
-    5: Stage("strip, 1.2 m gaps", "fly", 1.2),
+    5: Stage("strip, 1.5 m gaps", "fly", 1.5),
     6: Stage("strip, 3.0 m gaps", "fly", 3.0),
-    7: Stage("strip, ends only", "fly", 6.6),
+    7: Stage("strip, ends only", "fly", 5.25),
 }
 HOVER, HOLD, SETTLE = 20.0, 20.0, 3.0       # seconds
 
@@ -75,7 +75,7 @@ class Course:
         self.stage, self.note = None, "press 1 to 7 to start a stage"
         self.speed = self.lag = self.delay = None
         self.fix, self._fix_seen = None, float("-inf")
-        self._seen = {}
+        self._seen, self._aside = {}, 0
         self.may_have_landed, self._warned = False, float("-inf")
 
     # -- stages --
@@ -101,12 +101,13 @@ class Course:
         self.stage, self.number, self._began = stage, number, now
         self.note = f"stage {number}: {stage.name}"
         self.log("stage", stage=number, title=stage.name, rows=self._rows)
-        self._sent, self._fixes = [], []
+        self._sent, self._fixes, self._motions = [], [], []
+        self._aside = 0
+        self.flow = self._new_flow()
         if stage.kind in ("hold", "fly"):
             # `blind` does without ground tracking and steers nothing: it shows what tracking adds.
             self.steering, self.blind = (self._new_steering(self.speed, self.lag, self.delay)
                                          for _ in range(2))
-            self.flow = self._new_flow()
             near, far = self._ys[0], self._ys[-1]
             self._legs = [0.0] if stage.kind == "hold" else [near, far, near]
             self._start_leg(now)
@@ -148,7 +149,7 @@ class Course:
             self._measure()
 
     def _measure(self):
-        got, self.speed = measure(self._sent, self._fixes), None
+        got, self.speed = measure(self._sent, self._fixes, self._motions), None
         if got is None:
             self.note += ". Speed not measured"
             return
@@ -167,10 +168,15 @@ class Course:
         fix = self.locator.solve(seen, captured)
         if fix:
             self.fix, self._fix_seen = fix, now
+            self._aside = self._aside + 1 if abs(fix.x) > ASIDE else 0
         if not self.stage:
             return
         if fix:
             self._fixes.append(fix)
+        if self.stage.kind == "push":
+            motion = self.flow.update(Frame(image, captured, now))
+            if motion:
+                self._motions.append(motion)
         if self.stage.kind not in ("hold", "fly"):
             return
         allowed = self._allowed(seen)       # hidden tags must not help from here on
@@ -231,7 +237,7 @@ class Course:
             return "no tag in view"
         if not HEIGHTS[0] < self.fix.z < HEIGHTS[1]:
             return f"height {self.fix.z:.1f} m"
-        if abs(self.fix.x) > ASIDE:
+        if self._aside >= 3:        # pictures in a row: one position alone can be 0.3 m out
             return "too far off the line"
         return None
 
