@@ -184,16 +184,17 @@ class Video(NewestFrame):
 
     `delay` is the camera-to-arrival time when nothing holds a picture up. It is unknown until M3 measures it.
     `on_packet(data, time)` sees every RTP packet. `on_change(what, **details)` hears of every
-    connection made, lost or failed, and why.
+    connection made, lost or failed, and why. `on_report(data, time)` sees the drone's RTCP reports.
     """
 
     def __init__(self, host="127.0.0.1", port=RTSP_PORT, delay=0.0, on_packet=None,
-                 on_change=None):
+                 on_change=None, on_report=None):
         super().__init__()
         self.host, self.port, self.delay = host, port, delay
         self.on_change = on_change or (lambda what, **details: None)
         self.picture_kb = 0.0       # size of the newest picture
         self.on_packet = on_packet or (lambda data, now: None)
+        self.on_report = on_report or (lambda data, now: None)
         self.assembler, self.connections, self.error = Assembler(), 0, None
         self._done, self._again = threading.Event(), threading.Event()
         self._playing, self._began, self._reports = False, 0.0, _Reports()
@@ -280,7 +281,10 @@ class Video(NewestFrame):
             if tcp in ready and not tcp.recv(4096):     # answers to OPTIONS are ignored
                 raise ConnectionError("the drone closed the video connection")
             if rtcp in ready:
-                reports.rtcp(rtcp.recv(2048), now)
+                data, addr = rtcp.recvfrom(2048)
+                if addr[0] == self.host:
+                    reports.rtcp(data, now)
+                    self.on_report(data, now)
             if rtp in ready:
                 data, addr = rtp.recvfrom(65535)
                 if addr[0] == self.host:
