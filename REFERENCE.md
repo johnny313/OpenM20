@@ -603,9 +603,8 @@ the M20 this way.
 
 Not yet measured on a real M20:
 
-- [ ] What it does when packets stop: hover, land or drop. Test without propellers.
-  One real link loss in flight: it came down by itself, landing or drop not known.
-  The battery ran out at about the same time, so the cause is not clear [D]
+- [x] What it does when packets stop: it lands itself, as confirmed by the project owner.
+  Not recorded: how long a gap triggers it, and whether it goes on if the link returns
 - [x] Whether the GL take off/land bit really toggles: it does (section 13)
 - [x] Full contents and timing of its replies on UDP 7099 (section 5)
 - [x] Exact video codec and frame rate (section 6)
@@ -652,5 +651,5 @@ From the 2026-12-24 flight, altitude hold on. [P]
 | Replies | go on every 0.1 s for at least 17 s after our last packet, so they don't show that it hears us (2026-12-27) |
 | Height | responds after about 0.2 s, plus 0.45 s build-up *(est.)* |
 | Roll and pitch | about 0.8 s to peak *(est.)* |
-| Lens | about 1050 px focal length, 34° wide *(est.)* |
+| Lens | 973 px focal length, 36° wide (tag test, 2026-12-26; distortion not measured) |
 | Battery | about 10 min in the air *(est.)* |

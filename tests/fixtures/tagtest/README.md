@@ -16,8 +16,8 @@ The pictures are in `pictures.tar.xz`. The tests read it directly; to look at th
 Each `.png` holds many cut-outs. Its `.json` gives the distance and, for each one, the time, the
 frame number, `at` (x, y in the 640x352 picture) and `sheet` (x, y, width, height in the PNG).
 Between sightings the page's place is a guess, so a few cut-outs miss part or all of it.
-Distances were measured in feet. The 12 ft one is probably about 5 inches too long, and nobody
-has checked with a ruler that the big square was printed 170 mm wide.
+Distances were measured in feet. The 12 ft one is probably about 5 inches too long. The big
+square measured 6 11/16 inches (170 mm) on 2026-12-27, as intended.
 
 ## Measured on the full frames
 

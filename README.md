@@ -97,6 +97,8 @@ python -m m20_fly.cli replay tests/fixtures/takeoff.pcap # play a recorded fligh
 python -m m20_fly.cli sheets tags.pdf                    # tags to print
 ```
 
+To test how far apart the tags can be, see [`COURSE.md`](COURSE.md).
+
 These use the fake drone unless you add `--host 192.168.1.1`. Don't fly the
 real drone with `manual` until the bench tests in phase 3A of [`PLAN.md`](PLAN.md) are done.
 

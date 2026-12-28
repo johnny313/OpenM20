@@ -24,7 +24,7 @@ python -m pytest -q tests -m slow
 
 | Developer A: drone and control | Developer B: vision and position | Shared |
 |---|---|---|
-| `m20_fly/link.py`, `record.py`, `control.py`, `mission.py` | `m20_fly/video.py`, `replay.py`, `tags.py`, `flow.py`, `estimator.py` | `m20_fly/types.py`, `cli.py` |
+| `m20_fly/link.py`, `record.py`, `control.py`, `mission.py` | `m20_fly/video.py`, `replay.py`, `tags.py`, `flow.py`, `estimator.py` | `m20_fly/types.py`, `cli.py`, `course.py`, `steer.py` |
 | `m20_sim/sim.py`, `protocol.py` | `m20_sim/ground.py`, `conditions.py`, `score.py` | `PLAN.md`, `REFERENCE.md` |
 
 Change `m20_fly/types.py` only by agreement. Everything else is private to its owner.
@@ -34,6 +34,7 @@ Change `m20_fly/types.py` only by agreement. Everything else is private to its o
 - Every phase ends with a passing test and a one-line demo command in its pull request.
 - Commands default to the simulator at `127.0.0.1`. Reaching the real drone always takes
   an explicit `--host 192.168.1.1`.
-- No real flight with this software, including `manual`, until the bench tests in phase 3A of
+- `course` may fly the real drone after the bench checks in `COURSE.md`. No other real flight with
+  this software, including `manual`, until the bench tests in phase 3A of
   `PLAN.md` are done.
 - Never send "land" when the drone may already be down: it is the same packet as take off.

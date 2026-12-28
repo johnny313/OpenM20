@@ -28,13 +28,17 @@ class Grid:
     rows: int = 5
     size: float = 0.17          # black square
     spacing: float = 0.75       # centre to centre
+    first: int = 0              # ID of the far left tag
 
     @property
     def ids(self):
-        return range(self.columns * self.rows)
+        return range(self.first, self.first + self.columns * self.rows)
+
+    def row(self, tag):
+        return (tag - self.first) // self.columns
 
     def centre(self, tag):
-        row, column = divmod(tag, self.columns)
+        row, column = divmod(tag - self.first, self.columns)
         return ((column - (self.columns - 1) / 2) * self.spacing,
                 ((self.rows - 1) / 2 - row) * self.spacing)
 
@@ -46,8 +50,8 @@ class Grid:
 
 @dataclass(frozen=True)
 class Camera:
-    """Lens model. The focal length is an estimate until M3 calibrates it."""
-    focal: float = 1050.0
+    """Lens model. The focal length was measured with TAGTEST.md; lens distortion wasn't."""
+    focal: float = 973.0
     width: int = 640
     height: int = 352
     distortion: tuple = (0.0, 0.0, 0.0, 0.0, 0.0)

@@ -243,6 +243,9 @@ class Config:
     hud: bool = True
     camera: str = "forward"     # forward | down (over a tag grid; classic GL only)
     spacing: float = 0.75       # metres between tags
+    columns: int = 5
+    rows: int = 5
+    first: int = 0              # number of the far left tag
     policy: Policy = field(default_factory=Policy)
     conditions: Conditions = field(default_factory=Conditions)
     truth: str = None           # file for the true position, for m20_sim/score.py
@@ -385,7 +388,8 @@ class FakeDrone:
             return render(m, self.frames, self.cfg.hud, self.cfg.size)
         from m20_fly.tags import Grid
         from .ground import view
-        image = view(m.x, m.y, m.z, math.radians(m.yaw), grid=Grid(spacing=self.cfg.spacing))
+        grid = Grid(self.cfg.columns, self.cfg.rows, spacing=self.cfg.spacing, first=self.cfg.first)
+        image = view(m.x, m.y, m.z, math.radians(m.yaw), grid=grid)
         if self.cfg.hud and m.mode != "ground" and self.frames % self.cfg.fps == 0:
             print(f"[drone] true position x={m.x:+.2f} y={m.y:+.2f} z={m.z:.2f} "
                   f"heading={m.yaw:.0f}", flush=True)
@@ -636,10 +640,14 @@ def main():
     a.add_argument("--camera", choices=["forward", "down"], default="forward",
                    help="down: over a grid of AprilTags, and print the true position")
     a.add_argument("--spacing", type=float, default=0.75, help="metres between tags")
+    a.add_argument("--columns", type=int, default=5, help="tags across")
+    a.add_argument("--rows", type=int, default=5, help="tags along")
+    a.add_argument("--first", type=int, default=0, help="number of the far left tag")
     g = a.add_argument_group("simulated assumptions (not measured on a real M20)")
     g.add_argument("--link-loss", choices=["hover", "land", "cut"], default="land")
     g.add_argument("--gl-one-key", choices=["toggle", "takeoff-only"], default="toggle")
     g.add_argument("--no-alt-hold", action="store_true", help="TC: manual throttle")
+    g.add_argument("--speed-scale", type=float, default=1, help="times the usual roll and pitch speed")
     g = a.add_argument_group("harder conditions (repeatable with --seed; classic link)")
     g.add_argument("--wind", type=float, default=0, help="m/s, from a random direction")
     g.add_argument("--gusts", type=float, default=0, help="m/s, 1 sigma")
@@ -654,10 +662,11 @@ def main():
         a.error("--camera down needs --transport classic --variant gl")
     cfg = Config(o.transport, o.variant, o.host, o.control_port, o.rtsp_port, model_id=o.model_id, fps=o.fps, quality=o.quality,
                  loss=o.loss, reorder=o.reorder, seed=o.seed, hud=not o.no_hud,
-                 camera=o.camera, spacing=o.spacing, truth=o.truth,
+                 camera=o.camera, spacing=o.spacing, columns=o.columns, rows=o.rows, first=o.first, truth=o.truth,
                  conditions=Conditions(o.wind, o.gusts, o.video_delay, o.video_gaps,
                                        o.frame_loss, o.command_loss, o.avoidance),
-                 policy=Policy(o.link_loss, gl_one_key=o.gl_one_key, alt_hold=not o.no_alt_hold))
+                 policy=Policy(o.link_loss, gl_one_key=o.gl_one_key, alt_hold=not o.no_alt_hold,
+                               max_speed=Policy.max_speed * o.speed_scale))
     where = (f"rtsp://{o.host}:{o.rtsp_port}/webcam, control UDP {o.control_port}" if o.transport == "classic"
              else "UDP 8800")
     print(f"[drone] {o.transport}/{o.variant} on {o.host}: {where}", flush=True)

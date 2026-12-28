@@ -76,6 +76,13 @@ def test_nothing_in_view():
     assert locator.solve(locator.detect(view(0, 0, 0, 0)), 0) is None      # on the ground
 
 
+def test_grid_can_start_at_any_number():
+    plain, later = Grid(2, 3), Grid(2, 3, first=16)
+    assert list(later.ids) == [16, 17, 18, 19, 20, 21]
+    assert all(later.centre(i + 16) == plain.centre(i) for i in plain.ids)
+    assert [later.row(i) for i in later.ids] == [0, 0, 1, 1, 2, 2]
+
+
 def test_sheets_are_true_size(tmp_path, monkeypatch):
     from PIL import Image
     pages = []

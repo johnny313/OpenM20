@@ -1,0 +1,92 @@
+# Sparse-tag test
+
+How far apart can the tags be if the drone flies known distances and bearings between them,
+and uses each tag to correct its drift? One flight, one battery, simplest moves first.
+
+A person takes off, lines up and lands. Number keys start stages, in which the code flies.
+**Any flight key takes over at once.** The tags never move: the steering is told to ignore
+most of them, while all of them count for the safety limits and for judging the result.
+
+| Key | Stage | Tags the steering may use |
+|---|---|---|
+| 1 | Hover, sticks centred, 20 s | none: measures drift |
+| 2 | Short pushes forward and back | none: measures speed, needed by the rest |
+| 3 | Hold position over the middle, 20 s | all |
+| 4 | Fly the strip and back | all |
+| 5 | Same | every 1.5 m |
+| 6 | Same | every 3.0 m |
+| 7 | Same | only the ends, 5.25 m apart |
+
+Between tags the code follows the ground in the picture, so it notices gusts. The pages of
+ignored tags are masked out, or tracking would get help that bare ground doesn't give. Fly over
+something with texture, such as grass or gravel; a plain, smooth floor may not work.
+
+A stage ends with the sticks centred and "You have control" if video stops for 1 s, no tag
+is seen for 1.5 s, height leaves 2 to 4 m, the drone is over 0.8 m off the line, or an expected
+tag hasn't shown up 1 m past where it should be. Failing stages 6 and 7 is a result, not a fault.
+
+## If it says LINK LOST
+
+The drone lands itself when the link drops. Take off and land are the same button, so
+pressing it after that would make it **take off again**. The first press is therefore held
+back. **Look at the drone**, and press again within 3 s only if it is flying. Video also
+pauses in normal flight, so expect a false warning now and then.
+
+## Prepare
+
+1. The test uses tags 16 to 23, the last eight pages of the earlier 24-page print. Ignore the
+   position printed on them. To print them again:
+   `python -m m20_fly.cli sheets strip.pdf --columns 1 --rows 8 --spacing 0.75 --first 16`.
+   Print at 100% on matte paper and check that a black square is 170 mm wide.
+2. Lay them in one straight line, flat and weighted down: tag 23 at the start, then 22, 21, 20,
+   19, 18, 17, and 16 at the far end, 0.75 m between centres, every arrow pointing to the far
+   end. Run a string or tape along the middle, and check that tags 23 and 16 are 5.25 m apart.
+
+## In the simulator
+
+```bash
+python -m m20_sim.sim --transport classic --variant gl --model-id 101 --camera down \
+    --columns 1 --rows 8 --spacing 0.75 --first 16 --video-delay 0.2 --wind 0.07 --truth truth.jsonl
+python -m m20_fly.cli course        # in a second terminal
+```
+
+Afterwards move `truth.jsonl`, the simulator's true position, into the new folder in `runs/`.
+
+## With the drone
+
+First, **propellers off**:
+
+- Press take off, then emergency stop (X). Do the motors stop?
+- Hold the drone over the strip at 2 to 4 m, or prop it up, and start stage 3 after stage 2.
+  Do the sticks it asks for (`nav` in `events.jsonl`) point back to the middle?
+- `python -m pytest -q tests/test_link.py -m slow` passes on the laptop you will use.
+
+Then fly: near-calm air, clear flat ground, people kept back, local rules checked, camera
+straight down. One person flies and one watches.
+
+1. Keep the laptop lid open: a sleeping laptop drops the link. On a Mac, prevent idle sleep with
+   `caffeinate -di python -m m20_fly.cli course --host 192.168.1.1`; elsewhere leave out
+   `caffeinate -di`.
+2. SPACE to take off, W to climb to about 3 m, line up over the middle, facing tag 16.
+3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 23,
+   where stage 4 ends. Go on only if the last stage looked controlled, and land if
+   stage 2 says the speed is outside what was tested.
+4. Land by 7 minutes, whatever is left.
+
+## Afterwards
+
+Fill in `notes.md` in the run's folder and **back the folder up the same day**; git ignores
+`runs/`. Findings go in `results/`. In `events.jsonl`:
+
+| Event | What |
+|---|---|
+| `fix` | position from all tags, one picture at a time. The picture arrived `age` seconds before `time` |
+| `nav` | what the steering believed, its target and its sticks |
+| `found` | how far off it was when a tag reappeared, and after how long. `blind_dx`, `blind_dy`: the same without ground tracking |
+| `measured` | speed, lag, delay and drift from stage 2 |
+| `stage`, `stage end` | which rows it could use; whether it finished, or why not |
+
+**Trust `nav` over `fix`.** In the simulator one tag alone puts the drone about 25 cm out, and
+two in a line about 9 cm, because a small tilt looks like a small move. The steering's own position,
+which blends tags with ground tracking, was typically 2 to 11 cm out. `found` includes the error of
+the tag that reappeared. One flight gives a first estimate, not proof of reliability.
