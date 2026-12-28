@@ -95,7 +95,7 @@ def sticks(held, tilt=45, turn=60, climb=60):
 
 
 def grid_of(o):
-    return Grid(o.columns, o.rows, spacing=o.spacing)
+    return Grid(o.columns, o.rows, spacing=o.spacing, first=o.first)
 
 
 class TagPrinter:
@@ -311,7 +311,8 @@ def write_notes(folder, o):
         version = ""
     (folder / "notes.md").write_text(
         f"# Sparse-tag test\n\n- Code: {version or 'unknown'}\n- Drone: {o.host}\n"
-        f"- Tags: {STRIP.columns} x {STRIP.rows}, {STRIP.spacing} m apart\n"
+        f"- Tags: {STRIP.columns} x {STRIP.rows}, {STRIP.spacing} m apart, "
+        f"numbers {STRIP.ids[0]} to {STRIP.ids[-1]}\n"
         "- Wind:\n- Light:\n- Surface:\n- Printed square measured, mm:\n- Anything odd:\n")
 
 
@@ -483,6 +484,7 @@ def main(argv=None):
     grid.add_argument("--spacing", type=float, default=Grid().spacing, help="metres between tags")
     grid.add_argument("--columns", type=int, default=Grid().columns, help="tags across")
     grid.add_argument("--rows", type=int, default=Grid().rows, help="tags along")
+    grid.add_argument("--first", type=int, default=0, help="number of the far left tag")
     p = commands.add_parser("probe", parents=[drone], help="is the drone there?")
     p.add_argument("--seconds", type=float, default=4)
     p.set_defaults(run=probe)

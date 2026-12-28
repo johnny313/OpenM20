@@ -34,18 +34,19 @@ pauses in normal flight, so expect a false warning now and then.
 
 ## Prepare
 
-1. Print 8 tags: `python -m m20_fly.cli sheets strip.pdf --columns 1 --rows 8 --spacing 0.75`.
-   Any earlier print of tags 0 to 7 at the same size works too: ignore the position printed on it.
+1. The test uses tags 16 to 23, the last eight pages of the earlier 24-page print. Ignore the
+   position printed on them. To print them again:
+   `python -m m20_fly.cli sheets strip.pdf --columns 1 --rows 8 --spacing 0.75 --first 16`.
    Print at 100% on matte paper and check that a black square is 170 mm wide.
-2. Lay them in one straight line, flat and weighted down: tag 7 at the start, then 6, 5, 4, 3, 2,
-   1, and 0 at the far end, 0.75 m between centres, every arrow pointing to the far end. Run a
-   string or tape along the middle, and check that tags 7 and 0 are 5.25 m apart.
+2. Lay them in one straight line, flat and weighted down: tag 23 at the start, then 22, 21, 20,
+   19, 18, 17, and 16 at the far end, 0.75 m between centres, every arrow pointing to the far
+   end. Run a string or tape along the middle, and check that tags 23 and 16 are 5.25 m apart.
 
 ## In the simulator
 
 ```bash
 python -m m20_sim.sim --transport classic --variant gl --model-id 101 --camera down \
-    --columns 1 --rows 8 --spacing 0.75 --video-delay 0.2 --wind 0.07 --truth truth.jsonl
+    --columns 1 --rows 8 --spacing 0.75 --first 16 --video-delay 0.2 --wind 0.07 --truth truth.jsonl
 python -m m20_fly.cli course        # in a second terminal
 ```
 
@@ -66,8 +67,8 @@ straight down. One person flies and one watches.
 1. Keep the laptop lid open: a sleeping laptop drops the link. On a Mac, prevent idle sleep with
    `caffeinate -di python -m m20_fly.cli course --host 192.168.1.1`; elsewhere leave out
    `caffeinate -di`.
-2. SPACE to take off, W to climb to about 3 m, line up over the middle, facing tag 0.
-3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 7,
+2. SPACE to take off, W to climb to about 3 m, line up over the middle, facing tag 16.
+3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 23,
    where stage 4 ends. Go on only if the last stage looked controlled, and land if
    stage 2 says the speed is outside what was tested.
 4. Land by 7 minutes, whatever is left.

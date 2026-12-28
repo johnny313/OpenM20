@@ -21,7 +21,7 @@ from .steer import CENTRE, SPEED, Steering, measure
 from .tags import Grid, TagLocator
 from .types import Controls, Frame
 
-STRIP = Grid(columns=1, rows=8, spacing=0.75)       # 5.25 m; tag 0 at the far end
+STRIP = Grid(columns=1, rows=8, spacing=0.75, first=16)     # 5.25 m; tag 16 at the far end
 
 HEIGHTS = 2.0, 4.0      # metres
 ASIDE = 0.8             # metres off the line; 3 m up, the tags leave the picture at 0.9
@@ -84,10 +84,10 @@ class Course:
         return list(range(self.grid.rows - 1, -1, -(round(gap / self.grid.spacing) or 1)))
 
     def row_y(self, row):
-        return self.grid.centre(row * self.grid.columns)[1]
+        return self.grid.centre(self.grid.first + row * self.grid.columns)[1]
 
     def _allowed(self, seen):
-        return {i: c for i, c in seen.items() if i // self.grid.columns in self._rows}
+        return {i: c for i, c in seen.items() if self.grid.row(i) in self._rows}
 
     def start(self, number, now):
         """Start a stage. Returns False, with the reason in `note`, if it can't start."""
@@ -195,7 +195,7 @@ class Course:
 
     def _track(self, frame, seen):
         """Follow the ground, but never the pages of hidden tags."""
-        hidden = [i for i in self.grid.ids if i // self.grid.columns not in self._rows]
+        hidden = [i for i in self.grid.ids if self.grid.row(i) not in self._rows]
         outlines = []
         if hidden:
             # Hidden tags may be cut off or blurred, so work out where they are from the rest.

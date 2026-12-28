@@ -75,7 +75,7 @@ def fly(monkeypatch, d, plan):
 def strip(drone, **kw):
     g = course.STRIP
     return drone(variant=P.GL, model_id=101, camera="down", hud=False, columns=g.columns,
-                 rows=g.rows, spacing=g.spacing, truth="truth.jsonl", **kw)
+                 rows=g.rows, spacing=g.spacing, first=g.first, truth="truth.jsonl", **kw)
 
 
 def test_takeover_and_one_way_link_drop(drone, monkeypatch, capsys):
