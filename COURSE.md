@@ -79,11 +79,13 @@ Fill in `notes.md` in the run's folder and **back the folder up the same day**; 
 
 | Event | What |
 |---|---|
-| `fix` | position from all tags: the reference. The picture arrived `age` seconds before `time` |
+| `fix` | position from all tags, one picture at a time. The picture arrived `age` seconds before `time` |
 | `nav` | what the steering believed, its target and its sticks |
 | `found` | how far off it was when a tag reappeared, and after how long. `blind_dx`, `blind_dy`: the same without ground tracking |
 | `measured` | speed, lag, delay and drift from stage 2 |
 | `stage`, `stage end` | which rows it could use; whether it finished, or why not |
 
-In the simulator these positions are about 3 cm off with two tags in view and 7 cm with one,
-so judge errors of that size with care. One flight gives a first estimate, not proof of reliability.
+**Trust `nav` over `fix`.** In the simulator one tag alone puts the drone about 25 cm out, and
+two in a line about 9 cm, because a small tilt looks like a small move. The steering's own position,
+which blends tags with ground tracking, was typically 2 to 11 cm out. `found` includes the error of
+the tag that reappeared. One flight gives a first estimate, not proof of reliability.

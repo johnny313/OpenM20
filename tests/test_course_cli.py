@@ -152,13 +152,18 @@ def test_the_whole_flight(drone, monkeypatch):
     truth = [json.loads(line) for line in Path("truth.jsonl").read_text().splitlines()[:-1]]
     column = lambda k: np.array([r[k] for r in truth])
     fixes = [e for e in events if e["event"] == "fix"]
-    when = np.array([e["time"] - e["age"] for e in fixes]) - 0.2        # the video delay
-    wrong = [np.array([e[k] for e in fixes]) - np.interp(when, column("time"), column(k)) for k in "xy"]
-    miss = np.hypot(*wrong)
+
+    def misses(events):
+        when = np.array([e["time"] - e["age"] * (e["event"] == "fix") for e in events]) - 0.2   # video delay
+        return np.hypot(*(np.array([e[k] for e in events]) - np.interp(when, column("time"), column(k))
+                          for k in "xy"))
+    miss, steering = misses(fixes), misses([e for e in events if e["event"] == "nav"])
     several = np.array([len(e["tags"]) > 1 for e in fixes])     # with one, tilt is a guess
     print(f"{len(fixes)} fixes, median error {np.median(miss[several]) * 100:.1f} cm with two tags in "
           f"view ({several.mean():.0%}), {np.median(miss[~several]) * 100:.1f} cm with one")
-    assert np.median(miss[several]) < 0.05 and np.median(miss[~several]) < 0.2
+    print(f"the steering's own position: median error {np.median(steering) * 100:.1f} cm")
+    assert np.median(miss[several]) < 0.15 and np.median(miss[~several]) < 0.4
+    assert np.median(steering) < 0.15
     assert ends[0]["time"] - ends[0]["seconds"] > truth[0]["time"]
     assert ends[-1]["time"] < truth[-1]["time"]
     pictures = sum(kind == "jpeg" for _, kind, _ in Replay(run / "packets.pcap").events())
