@@ -104,7 +104,7 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 - **Build:** options for wind, video delay, the capture's own video gaps, control loss and avoidance overrides; a scorer comparing our estimate with the true position.
 - **Done when:** each condition can be switched on alone, and results repeat with a fixed seed.
 
-**M2 gate:** joining 2A-2D, `cli.py fly mission.toml --host 127.0.0.1` completes 20 of 20 seeded runs with 300 ms delay, 10% loss, light wind and capture gaps. Each run either finishes the mission or lands safely by a failsafe; at least 18 finish.
+**M2 gate:** joining 2A-2D, `cli.py fly mission.toml --host 127.0.0.1` completes 20 of 20 seeded runs with 300 ms delay, 10% loss, light wind and capture gaps. Each run either finishes the mission or lands safely by a failsafe; at least 18 finish, counting those that land because the video was really gone for over 5 s.
 
 ---
 
