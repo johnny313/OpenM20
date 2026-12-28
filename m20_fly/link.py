@@ -90,6 +90,12 @@ class Link:
         with self._lock:
             self._stop_time = time.monotonic()
 
+    def switch(self, command, number):
+        """Send the app's camera (6) or screen (9) command, with 1 or 2. Untried on a real M20."""
+        if command not in (6, 9) or number not in (1, 2):
+            raise ValueError("the app only sends 06 or 09 with 1 or 2")
+        self._send(bytes([command, number]))
+
     def current(self, now):
         """What a flight frame sent at `now` contains."""
         with self._lock:

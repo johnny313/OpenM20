@@ -188,7 +188,7 @@ class Video(NewestFrame):
         self.host, self.port, self.delay = host, port, delay
         self.on_packet = on_packet or (lambda data, now: None)
         self.assembler, self.connections, self.error = Assembler(), 0, None
-        self._done = threading.Event()
+        self._done, self._again = threading.Event(), threading.Event()
         self._thread = threading.Thread(target=self._run, name="video", daemon=True)
 
     def __enter__(self):
@@ -205,6 +205,10 @@ class Video(NewestFrame):
         self._done.set()
         if self._thread.is_alive():
             self._thread.join(5)
+
+    def restart(self):
+        """Reconnect, as the app does after switching cameras."""
+        self._again.set()
 
     def _run(self):
         while not self._done.is_set():
@@ -235,7 +239,8 @@ class Video(NewestFrame):
             try:
                 self._receive(rtp, rtcp, tcp, rtsp, url)
             finally:
-                if self._done.is_set():
+                if self._done.is_set() or self._again.is_set():
+                    self._again.clear()
                     try:
                         rtsp.send("TEARDOWN", url + "/")
                     except OSError:
@@ -244,6 +249,8 @@ class Video(NewestFrame):
     def _receive(self, rtp, rtcp, tcp, rtsp, url):
         heard = asked = time.monotonic()
         while not self._done.is_set():
+            if self._again.is_set():
+                raise ConnectionError("switching cameras")
             ready, _, _ = select.select([rtp, rtcp, tcp], [], [], 0.2)
             now = time.monotonic()
             if tcp in ready and not tcp.recv(4096):     # answers to OPTIONS are ignored

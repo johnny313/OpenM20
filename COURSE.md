@@ -57,6 +57,9 @@ Afterwards move `truth.jsonl`, the simulator's true position, into the new folde
 First, **propellers off**:
 
 - Press take off, then emergency stop (X). Do the motors stop?
+- The camera starts facing forward. Press C, wait 2 s, and see whether it now looks down; if not,
+  try V. Each key switches back on the next press. They are the app's own commands, but untried on
+  this drone, and work only on the ground.
 - Motors off, hold the drone level about 1.5 m above tag 19, camera down, front towards tag 16.
   In the window, does x rise when you move it to its right, y when you move it forward, and
   the height when you lift it?
@@ -68,7 +71,8 @@ straight down. One person flies and one watches.
 1. Keep the laptop lid open: a sleeping laptop drops the link. On a Mac, prevent idle sleep with
    `caffeinate -di python -m m20_fly.cli course --host 192.168.1.1`; elsewhere leave out
    `caffeinate -di`.
-2. SPACE to take off, W to climb to about 3 m, line up over the middle, facing tag 16.
+2. Turn the camera down with the key that worked. SPACE to take off, W to climb to about 3 m,
+   line up over the middle, facing tag 16.
    Tap the right and up arrows first: x must rise, then y. If either falls, land, because the
    code would steer the wrong way.
 3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 23,

@@ -298,7 +298,8 @@ def fly(o):
 
 
 COURSE_HELP = ("1-7 start a stage   any flight key takes over   SPACE take off or land   "
-               "X EMERGENCY STOP   ESC quit")
+               "X EMERGENCY STOP   C camera   V screen (both on the ground)   ESC quit")
+SWITCHES = {"c": (6, "camera"), "v": (9, "screen")}
 FLIGHT_KEYS = {"w", "s", "a", "d", "up", "down", "left", "right"}
 
 
@@ -326,6 +327,7 @@ def course(o):
     window = Window(f"OpenM20 course: {o.host}")
     print(COURSE_HELP, *(f"  {n}  {s.name}" for n, s in STAGES.items()), sep="\n", flush=True)
     said, note, frame, quit_asked, presses, stalls = "", "", None, -9.0, 0, 0
+    shown = {"c": 1, "v": 1}        # which camera and screen we think is on
     began = time.monotonic()
     try:
         with link, video:
@@ -347,6 +349,16 @@ def course(o):
                             note = "take off / land pressed" if ok else "too soon: press ignored"
                         else:
                             note = "NOT sent. Is it flying? Look, then press SPACE again within 3 s"
+                    elif key in SWITCHES:
+                        if presses % 2:
+                            note = "camera keys work only on the ground"
+                            continue
+                        command, name = SWITCHES[key]
+                        shown[key] = 3 - shown[key]
+                        link.switch(command, shown[key])
+                        video.restart()
+                        recorder.event("switch", what=name, number=shown[key])
+                        note = f"{name} {shown[key]} asked for (0{command} 0{shown[key]})"
                     elif key in ("escape", "quit"):
                         flight.cancel("pilot", now)
                         if presses % 2 == 0 or now - quit_asked < 3:

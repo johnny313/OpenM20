@@ -19,7 +19,7 @@ def no_screen(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
 
 
-def fly(monkeypatch, d, plan):
+def fly(monkeypatch, d, plan, first=lambda tap, until: None):
     """Run `course` while plan(tap, hold, free, until, flight) presses keys. Return its log."""
     problems, flights = [], []
 
@@ -40,6 +40,7 @@ def fly(monkeypatch, d, plan):
         tap = lambda key: (hold(key), free(key))
         try:
             until(lambda: flights and flights[0].fix is None and d.viewers)
+            first(tap, until)
             tap("space")
             until(lambda: d.model.mode == "flying")
             hold("w")
@@ -108,6 +109,32 @@ def test_takeover_and_one_way_link_drop(drone, monkeypatch, capsys):
     assert whys[:2] == ["", "pilot"] and whys[2] in ("no video", "link lost (video)")
     assert "link lost" in names and "press held back" in names and names.count("toggle") == 1
     assert course.LOOK.startswith("LINK LOST")
+
+
+def test_camera_keys_work_only_on_the_ground(monkeypatch, drone):
+    d = strip(drone)
+    asked = lambda: [data for data in sent if data[:1] in (b"\6", b"\x09")]
+    sent, send = [], cli.Link._send
+    monkeypatch.setattr(cli.Link, "_send", lambda self, data: (sent.append(data), send(self, data)))
+
+    def first(tap, until):
+        for n, key in enumerate("cvc", 1):
+            tap(key)
+            until(lambda: len(asked()) == n)
+            time.sleep(1.5)                     # the video reconnects
+            until(lambda: d.viewers)
+
+    def plan(tap, hold, free, until, flight):
+        tap("c")
+        time.sleep(0.5)
+        until(lambda: flight.fix)               # and pictures still arrive
+        tap("space")
+        until(lambda: d.model.mode == "ground")
+    _, events = fly(monkeypatch, d, plan, first)
+    assert asked() == [b"\x06\x02", b"\x09\x02", b"\x06\x01"]
+    assert [(e["what"], e["number"]) for e in events if e["event"] == "switch"] == [
+        ("camera", 2), ("screen", 2), ("camera", 1)]
+    assert any(e["event"] == "fix" for e in events)
 
 
 @pytest.mark.slow
