@@ -45,7 +45,7 @@ SPEEDS = {30: 45, 60: 60, 100: 127}     # the app's speed settings, in wire unit
 DEAD = 0.12             # centre dead band, share of full stick
 SETTLE = 0.25           # s from the first report until the switches are trusted
 VIDEO_STALE = 1.0       # s; with REPLY_STALE this means the link is down
-REPLY_STALE = 2.5       # s; replies come about once a second, and one may get lost
+REPLY_STALE = 2.5       # s; replies come every 0.1 s, but gaps of 2 s are normal
 REMOTE_LOST = 3.0       # s without the remote before landing
 QUIT_TWICE = 3.0        # s; a second Ctrl-C within this quits at once
 LANDING = 9.0           # s from the land press until we may disconnect (a guess)
@@ -405,8 +405,8 @@ def main(argv=None):
     a.add_argument("--speed", type=int, choices=SPEEDS, default=30, help="percent, as in the app")
     a.add_argument("--map-file", type=Path, default=MAP_FILE)
     a.add_argument("--host", default="192.168.1.1")
-    a.add_argument("--control-port", type=int, default=7099)
-    a.add_argument("--rtsp-port", type=int, default=7070)
+    a.add_argument("--control-port", type=int, default=P.CONTROL_PORT)
+    a.add_argument("--rtsp-port", type=int, default=P.RTSP_PORT)
     o = a.parse_args(argv)
     remote, tty = FlySky(), sys.stdout.isatty()
     line = (lambda text: print(f"\r\x1b[K{text}", end="", flush=True)) if tty else lambda text: None

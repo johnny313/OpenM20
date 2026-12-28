@@ -13,6 +13,8 @@ from collections import deque
 
 import numpy as np
 
+from m20_sim.protocol import CENTER
+
 from .control import Config, wrap
 from .types import Controls, PoseFix, State
 
@@ -182,7 +184,7 @@ class Estimator:
                 for sent, controls in recent:
                     if sent > when - axis.delay:
                         break
-                    units = getattr(controls, name) - 128
+                    units = getattr(controls, name) - CENTER
                 asked.append(units * axis.gain)
             right, forward, up, turn = asked
             s, k = math.sin(heading()), math.cos(heading())

@@ -99,8 +99,9 @@ class NativeReceiver:
 
 
 class DroneClient:
-    def __init__(self, transport, host=None, *, variant=None, control_port=7099,
-                 rtsp_port=7070, native_port=8800, stick_timeout=0.5, rtsp_transport="udp"):
+    def __init__(self, transport, host=None, *, variant=None, control_port=P.CONTROL_PORT,
+                 rtsp_port=P.RTSP_PORT, native_port=P.NATIVE_PORT, stick_timeout=0.5,
+                 rtsp_transport="udp"):
         if transport not in ("classic", "native"):
             raise ValueError("transport must be 'classic' or 'native'")
         self.transport, self.variant = transport, variant
@@ -290,9 +291,6 @@ class DroneClient:
             self._pulses.clear()
         self._pulse("stop", 1.0)
         self.assumed_airborne = False
-
-    def calibrate_gyro(self):
-        self._pulse("calibrate", 2.0)
 
     def _current(self):
         """Controls to send now. Caller holds the lock."""

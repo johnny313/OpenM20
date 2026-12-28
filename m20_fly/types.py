@@ -2,10 +2,10 @@
 
 Units: metres, radians, and seconds on `time.monotonic()`.
 
-Ground axes: the origin is the centre tag, x points right and y points up on the
-printed grid, z points up from the ground. Heading is the direction the top of the
-picture (the drone's front) points: 0 along +y, growing clockwise seen from above,
-so a yaw stick above centre increases it.
+Ground axes: the origin is the middle of the grid (the centre tag, if it has one), x
+points right and y points up on the printed grid, z points up from the ground. Heading is
+the direction the top of the picture (the drone's front) points: 0 along +y, growing
+clockwise seen from above, so a yaw stick above centre increases it.
 """
 from dataclasses import dataclass
 

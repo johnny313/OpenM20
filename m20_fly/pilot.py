@@ -6,6 +6,8 @@ hearing us, and pressing the button then would make it take off again.
 """
 import time
 
+from m20_sim.protocol import CENTER
+
 from .link import NO_REPLY
 from .types import Controls
 
@@ -67,7 +69,7 @@ class Window:
 
 def sticks(held, tilt=45, turn=60, climb=60):
     """Controls for the keys held down. Letting go centres the stick."""
-    axis = lambda more, less, size: 128 + size * ((more in held) - (less in held))
+    axis = lambda more, less, size: CENTER + size * ((more in held) - (less in held))
     return Controls(roll=axis("right", "left", tilt), pitch=axis("up", "down", tilt),
                     throttle=axis("w", "s", climb), yaw=axis("d", "a", turn))
 

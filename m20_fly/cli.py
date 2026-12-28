@@ -19,18 +19,20 @@ import threading
 import time
 from pathlib import Path
 
+from m20_sim.protocol import CONTROL_PORT, RTSP_PORT
+
 from . import tagtest
 from .course import STAGES, STRIP, Course
 from .estimator import Estimator
 from .flow import Flow
-from .link import CONTROL_PORT, Link
+from .link import Link
 from .mission import CONFIG as MISSION
 from .mission import Mission, Phase, Plan
 from .pilot import FLIGHT_KEYS, HELP, Pilot, Window, sticks
 from .record import Recorder
 from .replay import Replay
-from .tags import Grid, TagLocator, save_sheets
-from .video import RTSP_PORT, Video
+from .tags import PAPER, Grid, TagLocator, save_sheets
+from .video import Video
 
 
 def describe(fix):
@@ -432,13 +434,13 @@ def main(argv=None):
     p.set_defaults(run=replay)
     p = commands.add_parser("sheets", parents=[grid], help="write tags to print as a PDF")
     p.add_argument("file")
-    p.add_argument("--paper", choices=["letter", "a4"], default="letter")
+    p.add_argument("--paper", choices=PAPER, default="letter")
     p.set_defaults(run=sheets)
     p = commands.add_parser("tagtest", help="measure the camera with printed tags")
     steps = p.add_subparsers(dest="step", required=True)
     p = steps.add_parser("sheet", help="write the test page as a PDF")
     p.add_argument("file")
-    p.add_argument("--paper", choices=["letter", "a4"], default="letter")
+    p.add_argument("--paper", choices=PAPER, default="letter")
     p.set_defaults(run=tagtest_sheet)
     folder = argparse.ArgumentParser(add_help=False)
     folder.add_argument("--folder", default="runs/tagtest")

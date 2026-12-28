@@ -26,7 +26,7 @@ B       1B Video   1D Tags       2B Position  2D Realism   3B Calibration
 From `captures/2026-12-24-flysky/` unless noted. Unmarked values are solid; *(est.)* values need confirming.
 
 - **Commands:** heartbeat `01 01` every 1 s; `03` + 20-byte GL frame every 50 ms, altitude hold on.
-- **Replies:** always the same 11 bytes, about every 0.1 s, with gaps up to 2 s. They only prove the link is alive.
+- **Replies:** always the same 11 bytes, about every 0.1 s, with gaps up to 2 s. They go on for at least 17 s after our last packet, so they don't prove that the drone hears us.
 - **Take off / land:** the same bit toggles. Motors react in 0.3-0.5 s, lift-off at 1.2-1.4 s, landing takes about 3.5-4 s.
 - **Yaw:** about 1.05 deg/s per stick unit, 0.1 s delay plus 0.2-0.3 s to build up.
 - **Height:** responds after about 0.2 s plus 0.45 s to build up *(est.)*. **Roll/pitch:** about 0.8 s to peak *(est.)*. Speeds in m/s are unknown.

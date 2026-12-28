@@ -16,9 +16,10 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from m20_sim.protocol import RTSP_PORT
+
 from .types import Frame
 
-RTSP_PORT = 7070
 SILENCE = 3.0           # reconnect after this long without video
 CONNECT, ANSWER, AGAIN = 0.7, 1.5, 0.2     # seconds: a stage survives only 1 s without video
 KEEPALIVE = 30.0

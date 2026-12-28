@@ -11,7 +11,6 @@ from dataclasses import replace
 
 from m20_sim import protocol as P
 
-CONTROL_PORT = 7099
 FRAME_EVERY = 0.05
 HEARTBEAT_EVERY = 1.0
 STALE_AFTER = 0.3       # centre the sticks when the caller has been silent this long
@@ -29,11 +28,11 @@ class Link:
     `on_packet(outgoing, data, time)` sees every packet, from the link's threads.
     """
 
-    def __init__(self, host="127.0.0.1", port=CONTROL_PORT, flight=True, on_packet=None):
+    def __init__(self, host="127.0.0.1", port=P.CONTROL_PORT, flight=True, on_packet=None):
         self.address, self.flight = (host, port), flight
         self.on_packet = on_packet or (lambda outgoing, data, now: None)
         self.last_reply, self.last_reply_time = None, None
-        self.replies = self.frames_sent = self.send_errors = self.late_frames = 0
+        self.replies = self.frames_sent = self.late_frames = 0
         self.stalls = []        # (time it ended, seconds without a frame)
         self._lock = threading.Lock()
         self._sticks, self._set_time = P.Controls(), float("-inf")
@@ -124,7 +123,6 @@ class Link:
         try:
             self._sock.sendto(data, self.address)
         except OSError:             # Wi-Fi is down; the next packet replaces this one
-            self.send_errors += 1
             return
         self.on_packet(True, data, now)
 

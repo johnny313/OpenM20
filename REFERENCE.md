@@ -297,7 +297,8 @@ The app reads at most 20 bytes.
 
 They start after the first heartbeat and go to the port that sent the latest one. They
 are not answers to heartbeats: they arrive every 80 to 100 ms at any point between two
-of them. Gaps reach 2 s. They only prove that the link is alive.
+of them. Gaps reach 2 s. They show that we hear the drone,
+not that it hears us (section 13).
 
 **Status reply**, when byte 0 is not `66`:
 

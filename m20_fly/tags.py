@@ -24,6 +24,7 @@ BLUR_SHRINK = 1.13      # pixels by which the blur-tolerant search makes a tag t
 # In bright sun the white paper spreads over the black. Darkening a picture undoes part of that;
 # this many pixels are still missing, measured from the page's width in the 2026-12-28 flights.
 GLARE_SHRINK = 1.5
+PAPER = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}      # mm
 DARKEN = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
 
 
@@ -230,7 +231,7 @@ def tag_image(tag, cell=16):
 
 def save_sheets(path, grid=Grid(), paper="letter", dpi=300):
     """Write a PDF with one tag per page, at true size."""
-    width, height = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}[paper]
+    width, height = PAPER[paper]
     px = lambda mm: round(mm / 25.4 * dpi)
     size = grid.size * 1000
     if size + 20 > width:

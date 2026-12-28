@@ -35,15 +35,14 @@ def read_udp(path):
 class Replay(NewestFrame):
     """Replays a pcap. `events()` runs at full speed; `start()` plays in the background.
 
-    While playing, use latest() and wait() as with Video, and `controls`, `last_reply`,
-    `last_reply_time` and alive() as with Link.
+    While playing, use latest() and wait() as with Video; `controls` is the newest one sent.
     """
 
     def __init__(self, path, speed=1.0, delay=0.0):
         super().__init__()
         self.path, self.speed, self.delay = path, speed, delay
         self.assembler = Assembler()
-        self.controls = self.last_reply = self.last_reply_time = None
+        self.controls = None
         self.position, self.finished, self.error = 0.0, threading.Event(), None
         self._done = threading.Event()
         self._thread = threading.Thread(target=self._play, name="replay", daemon=True)
@@ -56,10 +55,10 @@ class Replay(NewestFrame):
         """
         self.assembler = Assembler()
         for when, source, dest, data in read_udp(self.path):
-            if dest == 7099:
+            if dest == P.CONTROL_PORT:
                 if data[:1] == b"\x03":
                     yield when, "controls", P.decode_flight(data[1:])[1]
-            elif source == 7099:
+            elif source == P.CONTROL_PORT:
                 yield when, "reply", data
             elif done := self.assembler.add(data, when):
                 yield when, "jpeg", done
@@ -79,10 +78,6 @@ class Replay(NewestFrame):
         if self._thread.is_alive():
             self._thread.join(5)
 
-    def alive(self, within=2.5):
-        return (self.last_reply_time is not None
-                and time.monotonic() - self.last_reply_time < within)
-
     def _play(self):
         start = time.monotonic()
         clock = lambda when: start + when / self.speed
@@ -93,9 +88,7 @@ class Replay(NewestFrame):
                 self.position = when
                 if kind == "controls":
                     self.controls = value
-                elif kind == "reply":
-                    self.last_reply, self.last_reply_time = value, clock(when)
-                else:
+                elif kind == "jpeg":
                     self._publish(value[0], clock(value[1]) - self.delay, clock(when))
         except (OSError, ValueError) as e:
             self.error = str(e)

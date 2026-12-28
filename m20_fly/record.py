@@ -10,6 +10,8 @@ import threading
 import time
 from pathlib import Path
 
+from m20_sim.protocol import CONTROL_PORT
+
 LAPTOP, DRONE = bytes([192, 168, 1, 100]), bytes([192, 168, 1, 1])
 LAPTOP_PORT = 50000
 
@@ -51,7 +53,8 @@ class Recorder:
 
     def control(self, outgoing, data, now):
         """Pass as Link's on_packet."""
-        ends = (LAPTOP, LAPTOP_PORT, DRONE, 7099) if outgoing else (DRONE, 7099, LAPTOP, LAPTOP_PORT)
+        here, there = (LAPTOP, LAPTOP_PORT), (DRONE, CONTROL_PORT)
+        ends = here + there if outgoing else there + here
         self._queue.put((now, ends, data))
 
     def video(self, data, now):

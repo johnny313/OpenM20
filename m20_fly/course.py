@@ -15,9 +15,11 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from m20_sim.protocol import CENTER
+
 from .control import wrap
 from .flow import Flow
-from .steer import CENTRE, SPEED, Steering, measure
+from .steer import SPEED, Steering, measure
 from .tags import Grid, TagLocator
 from .types import Controls, Frame
 
@@ -268,7 +270,7 @@ class Course:
         left = now - self._began
         for stick, seconds in PUSHES:
             if left < seconds:
-                return Controls(pitch=CENTRE + stick)
+                return Controls(pitch=CENTER + stick)
             left -= seconds
         self._end("", now, done=True)
         return Controls()

@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from m20_sim.protocol import CENTER
+
 from .control import Controller, Target
 from .link import NO_REPLY
 from .tags import Grid
@@ -176,7 +178,7 @@ class Mission:
             self._go(Phase.GOTO, now)
             target = self.plan.waypoints[self.waypoint]
         sticks, c = self.control.update(state, target, self._drift), self.control.config
-        full = any(abs(getattr(sticks, a) - 128) >= getattr(c, a).limit
+        full = any(abs(getattr(sticks, a) - CENTER) >= getattr(c, a).limit
                    for a in ("roll", "pitch", "throttle"))
         if self._lasted("limit", full, now) >= AT_LIMIT:
             return self._start_landing(now, "sticks at their limit (wind)")
@@ -188,7 +190,7 @@ class Mission:
         c, s, k = self.control.config, math.sin(state.heading), math.cos(state.heading)
         sent = self._sticks if self.phase != Phase.BLOCKED else Controls()
         for i, (stick, axis) in enumerate(((sent.roll, c.roll), (sent.pitch, c.pitch))):
-            self._expected[i] += ((stick - 128) * axis.gain - self._expected[i]) * min(1, dt / axis.tau)
+            self._expected[i] += ((stick - CENTER) * axis.gain - self._expected[i]) * min(1, dt / axis.tau)
         vx, vy = state.vx - self._drift[0], state.vy - self._drift[1]
         seen = vx * k - vy * s, vx * s + vy * k
         off = math.dist(seen, self._expected) > DISAGREE
