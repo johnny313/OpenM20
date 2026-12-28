@@ -27,6 +27,9 @@ HEIGHTS = 2.0, 4.0      # metres
 ASIDE = 0.8             # metres off the line; 3 m up, the tags leave the picture at 0.9
 NO_VIDEO = 1.0          # seconds
 NO_TAG = 1.5            # seconds without any tag, hidden or not
+LEVEL = math.radians(3) # how far from level the drone usually is. On 2026-12-28 two tags in one
+                        # picture showed unrelated tilts, so most of what they showed was noise
+OUT_OF_PLACE = 3        # pictures in which two tags don't match the layout, before we say so
 FRESH = 0.5             # seconds for which a tag counts as in view
 PAGE = 0.14, 0.15, 0.19     # metres a printed page reaches beside, above and below its tag's
                             # centre, with a margin
@@ -70,12 +73,12 @@ class Course:
     def __init__(self, log=lambda name, **fields: None, grid=STRIP, locator=None,
                  steering=Steering, flow=Flow):
         self.log, self.grid = log, grid
-        self.locator = locator or TagLocator(grid)
+        self.locator = locator or TagLocator(grid, level=LEVEL)
         self._new_steering, self._new_flow = steering, flow
         self.stage, self.note = None, "press 1 to 7 to start a stage"
         self.speed = self.lag = self.delay = None
         self.fix, self._fix_seen = None, float("-inf")
-        self._seen, self._aside = {}, 0
+        self._seen, self._aside, self._wrong = {}, 0, {}
         self.may_have_landed, self._warned = False, float("-inf")
 
     # -- stages --
@@ -118,6 +121,8 @@ class Course:
         f = self.fix
         if self.stage:
             return "another stage is running"
+        if self.misplaced:
+            return self.misplaced
         if f is None or now - self._fix_seen > FRESH:
             return "no tag in view"
         if not HEIGHTS[0] < f.z < HEIGHTS[1]:
@@ -162,9 +167,25 @@ class Course:
             self.speed, self.lag, self.delay = speed, lag, delay
 
     # -- what the camera sees --
+    @property
+    def misplaced(self):
+        """What is wrong with the way the tags lie, or "". Clears once the pair is seen in place."""
+        for (a, b), times in self._wrong.items():
+            if times >= OUT_OF_PLACE:
+                return f"tags {a} and {b} are out of order or not flat"
+        return ""
+
+    def _check_layout(self, seen):
+        before = self.misplaced
+        for pair, wrong in self.locator.misplaced(seen).items():
+            self._wrong[pair] = self._wrong.get(pair, 0) + 1 if wrong else 0
+        if self.misplaced and self.misplaced != before:
+            self.log("tags misplaced", why=self.misplaced)
+
     def see(self, seen, captured, now, image):
         """Take a new picture and the tags found in it, {ID: corners}."""
         self._seen = seen
+        self._check_layout(seen)
         fix = self.locator.solve(seen, captured)
         if fix:
             self.fix, self._fix_seen = fix, now
@@ -233,6 +254,8 @@ class Course:
     def _unsafe(self, now, video_age):
         if video_age > NO_VIDEO:
             return "no video"
+        if self.misplaced:
+            return self.misplaced
         if now - max(self._fix_seen, self._began) > NO_TAG:
             return "no tag in view"
         if not HEIGHTS[0] < self.fix.z < HEIGHTS[1]:

@@ -25,7 +25,8 @@ gives 28 kB or more, asphalt about 17 kB; the window shows the size and says TOO
 
 A stage ends with the sticks centred and "You have control" if video stops for 1 s, no tag
 is seen for 1.5 s, height leaves 2 to 4 m, the drone is over 0.8 m off the line, or an expected
-tag hasn't shown up 1 m past where it should be. Failing stages 6 and 7 is a result, not a fault.
+tag hasn't shown up 1 m past where it should be. It also ends, and none will start, while the window
+says CHECK THE TAGS: two tags in view don't lie as they should. Failing stages 6 and 7 is a result, not a fault.
 
 ## If it says LINK LOST
 
@@ -47,6 +48,7 @@ Watch the drone, not the window. If it has already landed, don't press SPACE.
 3. Lay them in one straight line, flat and weighted down: tag 23 at the start, then 22, 21, 20,
    19, 18, 17, and 16 at the far end, 0.75 m between centres, every arrow pointing to the far
    end. Run a string or tape along the middle, and check that tags 23 and 16 are 5.25 m apart.
+   Tape down all four edges: wind folded a page over on 2026-12-28.
 
 ## In the simulator
 
@@ -69,6 +71,9 @@ First, **propellers off**:
 - Motors off, hold the drone level about 1.5 m above tag 19, camera down, front towards tag 16.
   In the window, does x rise when you move it to its right, y when you move it forward, and
   the height when you lift it?
+- Still with the motors off, carry the drone along the whole strip, 2.5 to 3 m up if you can, so that
+  two tags at a time are in the picture. Do all eight numbers appear, without CHECK THE TAGS? It can
+  only judge tags that it sees together.
 - Is the picture size in the window well under 28 kB when you hold the drone over the surface?
 - `python -m pytest -q tests/test_link.py -m slow` passes on the laptop you will use.
 
@@ -85,7 +90,8 @@ straight down. One person flies and one watches.
 3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 23,
    where stage 4 ends. Go on only if the last stage looked controlled, and land if
    stage 2 says the speed is outside what was tested.
-4. Land by 7 minutes, whatever is left.
+4. **Land by 3 minutes**, whatever is left, until we know why the drone fell on 2026-12-28, 232 s after
+   take off, with the sticks centred and the link working.
 
 ## Afterwards
 
@@ -101,6 +107,8 @@ Fill in `notes.md` in the run's folder and **back the folder up the same day**; 
 | `stage`, `stage end` | which rows it could use; whether it finished, or why not |
 
 **Trust `nav` over `fix`.** In the simulator one tag alone puts the drone about 25 cm out, and
-two in a line about 9 cm, because a small tilt looks like a small move. The steering's own position,
+two in a line about 9 cm, because a small tilt looks like a small move. On the real drone one tag was
+far worse, typically 40 cm, so the code now expects the drone to be within about 3 degrees of level.
+A steady lean of 5 degrees at 3 m then reads as up to 25 cm. The steering's own position,
 which blends tags with ground tracking, was typically 2 to 11 cm out. `found` includes the error of
 the tag that reappeared. One flight gives a first estimate, not proof of reliability.

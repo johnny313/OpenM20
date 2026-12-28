@@ -404,7 +404,7 @@ def course(o):
                 alert = (f"{LOOK}\nFlying? Press SPACE {'again' if flight.confirming(now) else 'twice'}"
                          " to land." if flight.may_have_landed else
                          "NO VIDEO. Watch the drone. SPACE still lands." if presses % 2 and video_age > 1
-                         else "")
+                         else f"CHECK THE TAGS: {flight.misplaced}" if flight.misplaced else "")
                 window.draw(frame.image if frame else None, status, f"{said}   {note}", alert=alert)
                 time.sleep(0.01)
     finally:

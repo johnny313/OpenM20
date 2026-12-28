@@ -165,3 +165,53 @@ def test_glare_correction_keeps_the_height():
             if tag in darkened:
                 off.append(size(_grow(darkened[tag], GLARE_SHRINK / 2)) / size(corners) - 1)
     assert len(off) > 10 and abs(np.median(off)) < 0.045
+
+
+def seen_from(grid, x, y, z, lean, way, rng, noise):
+    """{ID: corners} of the tags in view, from a camera at (x, y, z) facing +y and leaning."""
+    camera, out = TagLocator().camera, {}
+    tip = cv2.Rodrigues(np.array([math.cos(way), math.sin(way), 0]) * lean)[0]
+    for i in grid.ids:
+        p = (camera.matrix @ tip @ np.diag([1, -1, -1.0]) @ (grid.corners(i) - (x, y, z)).T).T
+        p = p[:, :2] / p[:, 2:]
+        if (p >= 2).all() and (p <= (637, 349)).all():
+            out[i] = p + rng.normal(0, noise, p.shape)
+    return out
+
+
+def test_expecting_a_level_camera_steadies_the_position():
+    grid, rng = Grid(1, 8, first=16), np.random.default_rng(2)
+    plain, level = TagLocator(grid), TagLocator(grid, level=math.radians(3))
+    off = {plain: [], level: []}
+    claimed = []
+    for _ in range(300):
+        x, y, z = rng.uniform(-0.5, 0.5), rng.uniform(-2, 2), 3.3
+        seen = seen_from(grid, x, y, z, math.radians(abs(rng.normal(0, 3))), rng.uniform(0, 6.28), rng, 0.7)
+        for locator, out in off.items():
+            fix = locator.solve(seen, 0)
+            if fix:
+                out.append(math.hypot(fix.x - x, fix.y - y))
+                if locator is level:
+                    claimed.append(out[-1] / fix.error)
+    assert len(off[level]) > 200
+    assert np.percentile(off[level], 90) < 0.6 * np.percentile(off[plain], 90)
+    assert (np.array(claimed) < 3).mean() > 0.95
+
+
+def test_a_row_of_tags_still_corrects_part_of_a_real_tilt():
+    grid, rng = Grid(1, 8, first=16), np.random.default_rng(2)
+    seen = seen_from(grid, 0, 0, 7, math.radians(8), 0, rng, 0)
+    fix = TagLocator(grid, level=math.radians(3)).solve(seen, 0)
+    assert len(seen) >= 3 and abs(fix.y) < 0.6      # 0.98 m if the tilt were ignored
+    assert abs(fix.y) < 3 * fix.error
+
+
+def test_tags_in_the_wrong_order_are_noticed():
+    grid, rng = Grid(1, 8, first=16), np.random.default_rng(2)
+    locator = TagLocator(grid)
+    seen = seen_from(grid, 0.1, 0, 4, math.radians(5), 1, rng, 0.7)
+    a, b = sorted(seen)[:2]
+    assert not any(locator.misplaced(seen).values())
+    assert locator.misplaced({a: seen[b], b: seen[a]}) == {(a, b): True}        # swapped
+    assert locator.misplaced({16: seen[a], 20: seen[b]}) == {(16, 20): True}    # as on 2026-12-28
+    assert locator.misplaced({a: seen[a]}) == {}
