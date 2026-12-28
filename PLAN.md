@@ -149,11 +149,11 @@ Metres, seconds on one monotonic clock, radians. Origin at the centre tag, z up.
 | Any pilot input | Manual control immediately |
 | No position for 0.5 s | Centre the sticks |
 | No position (or no video) for 5 s, or no tag 10 s after take off | Land |
-| No reply for 2.5 s: link lost | Land: press once, never again, then hand over to the pilot |
+| No reply for 2.5 s: link lost | Centre the sticks and hand over to the pilot; never press, because it may have landed itself |
 | Commanded and observed motion disagree for 1 s | `BLOCKED`: centre sticks; land if not clear in 5 s |
 | Outside geofence, sticks at limit 2 s (wind), or 5 min flown | Land |
 | Still flying after a landing attempt | Hand over to the pilot |
-| Link lost, in `course`: no replies 2.5 s, or nothing sent 0.5 s | Centre the sticks; the pilot must look before pressing the button |
+| Link lost, in every command: no replies 2.5 s, or nothing sent 0.5 s | The pilot must look, and press twice, before the button works |
 | Imminent danger | Emergency stop key; probably drops the drone |
 
 Never send "land" when we believe the drone is down, because it would take off. Wait 5 s for visual evidence before pressing the toggle again.
@@ -174,5 +174,5 @@ Never send "land" when we believe the drone is down, because it would take off. 
 ## Open points
 
 - `m20_sim/client.py` and `m20_sim/flysky.py`, from the client that made the capture, overlap with `m20_fly/link.py` and `video.py`. Agree which link to keep, and move the FlySky remote onto it, before M3 relies on it for takeover.
-- **Settle before `mission.py` flies for real: what to do when the link or video is lost.** The drone lands itself when it stops hearing us (REFERENCE.md, section 11). `mission.py` then presses "land" once, which was decided on 2026-12-27 before this was known, and that press can make it take off again: `test_known_risk_land_can_make_a_self_landed_drone_take_off`. `course.py` never presses, and holds back the pilot's first press. Replies go on for at least 17 s after our last packet, so they don't prove that the drone hears us.
+- **Settle before `mission.py` flies for real: what to do when only the video is lost.** The drone lands itself when it stops hearing us (REFERENCE.md, section 11). Since 2026-12-28 no command presses the button after a link drop, and the pilot's first press is held back. But replies go on for at least 17 s after our last packet, so they don't prove that the drone hears us. If it stops hearing us and we lose only the video, `mission.py` still presses "land" after 5 s, which can make it take off again: `test_known_risk_land_can_make_a_self_landed_drone_take_off`.
 - `mission.py`'s "land after 5 s without a position" doesn't suit sparse tags; how unsure the position is would be a better test.

@@ -63,7 +63,7 @@ def run(seed, folder):
         ("never flew", all(t["mode"] == "ground" for t in truth)),
         ("CRASHED", "CRASHED" in (folder / "sim.log").read_text()),
         ("left the geofence", outside),
-        ("pressed more than twice", sum(e["event"] == "toggle" for e in events) > 2),
+        ("pressed more than twice", sum(e["event"] == "toggle" and e["accepted"] for e in events) > 2),
         ("vision stopped", "Vision stopped" in done.stderr),
         (f"exit code {done.returncode}", done.returncode not in (0, 2))) if bad]
     s = score(truth, [e for e in events if e["event"] == "state" and e["fix_age"] < 0.5]) or {}

@@ -20,20 +20,17 @@ import time
 from pathlib import Path
 
 from . import tagtest
-from .course import LOOK, STAGES, STRIP, Course
+from .course import STAGES, STRIP, Course
 from .estimator import Estimator
 from .flow import Flow
 from .link import CONTROL_PORT, Link
 from .mission import CONFIG as MISSION
 from .mission import Mission, Phase, Plan
+from .pilot import FLIGHT_KEYS, HELP, Pilot, Window, sticks
 from .record import Recorder
 from .replay import Replay
 from .tags import Grid, TagLocator, save_sheets
-from .types import Controls
 from .video import RTSP_PORT, Video
-
-HELP = ("W/S up/down   A/D turn   arrows move   SPACE take off or land   "
-        "X EMERGENCY STOP   ESC quit")
 
 
 def describe(fix):
@@ -42,60 +39,6 @@ def describe(fix):
     return (f"x={fix.x:+.2f} y={fix.y:+.2f} z={fix.z:.2f} m  "
             f"heading={round(math.degrees(fix.heading)) % 360}  ±{fix.error * 100:.0f} cm  "
             f"tags {' '.join(map(str, fix.tag_ids))}")
-
-
-class Window:
-    """Shows video and tracks held keys. Must be used from the main thread."""
-
-    def __init__(self, title):
-        import pygame
-        self.pg = pygame
-        pygame.init()
-        self.screen = pygame.display.set_mode((960, 588))
-        pygame.display.set_caption(title)
-        self.font, self.big = pygame.font.Font(None, 22), pygame.font.Font(None, 44)
-        self.held = set()
-
-    def pressed(self):
-        """Return the names of keys pressed since the last call; "quit" if closed."""
-        pg, new = self.pg, []
-        for e in pg.event.get():
-            if e.type == pg.QUIT:
-                new.append("quit")
-            elif e.type == pg.KEYDOWN:
-                name = pg.key.name(e.key)
-                self.held.add(name)
-                new.append(name)
-            elif e.type == pg.KEYUP:
-                self.held.discard(pg.key.name(e.key))
-            elif e.type == pg.WINDOWFOCUSLOST:
-                self.held.clear()       # we won't hear these keys being released
-        return new
-
-    def draw(self, image, *lines, alert=""):
-        pg = self.pg
-        self.screen.fill((25, 25, 25))
-        if image is not None:
-            h, w = image.shape[:2]
-            picture = pg.image.frombuffer(image[..., ::-1].tobytes(), (w, h), "RGB")
-            self.screen.blit(pg.transform.smoothscale(picture, (960, 528)), (0, 0))
-        for i, line in enumerate(lines):
-            self.screen.blit(self.font.render(line, True, (235, 235, 235)), (10, 534 + 26 * i))
-        if alert:
-            pg.draw.rect(self.screen, (190, 0, 0), (0, 0, 960, 40 + 40 * alert.count("\n") + 20))
-            for i, line in enumerate(alert.split("\n")):
-                self.screen.blit(self.big.render(line, True, (255, 255, 255)), (16, 14 + 40 * i))
-        pg.display.flip()
-
-    def close(self):
-        self.pg.quit()
-
-
-def sticks(held, tilt=45, turn=60, climb=60):
-    """Controls for the keys held down. Letting go centres the stick."""
-    axis = lambda more, less, size: 128 + size * ((more in held) - (less in held))
-    return Controls(roll=axis("right", "left", tilt), pitch=axis("up", "down", tilt),
-                    throttle=axis("w", "s", climb), yaw=axis("d", "a", turn))
 
 
 def grid_of(o):
@@ -150,39 +93,24 @@ def manual(o):
     tags = TagPrinter(grid_of(o), lambda f: log("fix", x=f.x, y=f.y, z=f.z,
                                                            heading=f.heading, error=f.error))
     window = Window(f"OpenM20 manual: {o.host}")
+    pilot = Pilot(link, window, log)
     print(HELP, flush=True)
-    note, quit_asked, presses, stalls = "", -9.0, 0, 0
     try:
         with link, video:
             while True:
                 now = time.monotonic()
-                for key in window.pressed():
-                    if key == "x":
-                        link.emergency_stop()
-                        log("emergency stop")
-                        note = "EMERGENCY STOP sent"
-                    elif key == "space":
-                        ok = link.press_toggle()
-                        presses += ok
-                        log("toggle", accepted=ok)
-                        note = "take off / land pressed" if ok else "too soon: press ignored"
-                    elif key in ("escape", "quit"):
-                        if presses % 2 == 0 or now - quit_asked < 3:
-                            return 0
-                        quit_asked = now
-                        note = "The drone may still be FLYING. Land first, or press ESC again."
-                link.set(sticks(window.held))
-                for _, gap in link.stalls[stalls:]:
-                    stalls += 1
-                    log("stall", seconds=round(gap, 3))
-                    note = f"STALL: nothing sent for {gap * 1000:.0f} ms"
+                pilot.keys(now)
+                if pilot.quit:
+                    return 0
+                pilot.watch(now)
+                link.set(pilot.sticks())
                 frame = video.latest()
                 fresh = frame is not None and now - frame.arrived < 1
                 tags.update(frame)
                 status = (f"link {'OK' if link.alive() else 'NO REPLY'}, {link.late_frames} late   "
                           f"video {'OK' if fresh else 'NONE'}   "
-                          f"{describe(tags.fix) if fresh else ''}   {note}")
-                window.draw(frame.image if frame else None, status, HELP)
+                          f"{describe(tags.fix) if fresh else ''}   {pilot.note}")
+                window.draw(frame.image if frame else None, status, HELP, alert=pilot.alert(now, fresh))
                 time.sleep(0.015)
     finally:
         window.close()
@@ -243,38 +171,27 @@ def fly(o):
     link = Link(o.host, o.control_port, on_packet=recorder.control)
     video = Video(o.host, o.rtsp_port, delay=o.video_delay, on_packet=recorder.video)
 
-    def press():
-        ok = link.press_toggle()
-        if ok:
-            recorder.event("toggle")
-        return ok
-    mission = Mission(plan, press, link.emergency_stop)
     window = Window(f"OpenM20 mission: {o.host}")
+    pilot = Pilot(link, window, recorder.event)
+    mission = Mission(plan, lambda: pilot.press(time.monotonic()), lambda: None)    # pilot.keys sends the stop
     print(f"{HELP}\nAny flying key takes over for good.", flush=True)
-    logged, ended, quit_asked, finished = 0, None, -9.0, False
+    logged, ended, finished = 0, None, False
     try:
         with link, video, Vision(video, plan.grid, estimator) as vision:
             due = time.monotonic()
             while True:
-                now, pilot, stop = time.monotonic(), None, False
-                for key in window.pressed():
-                    if key == "x":
-                        stop = True
-                    elif key == "space":
-                        if mission.phase == Phase.MANUAL:
-                            press()
-                        pilot = sticks(window.held)
-                    elif key in ("escape", "quit"):
-                        if mission.phase in (Phase.READY, Phase.LANDED) or now - quit_asked < 3:
-                            return 0 if finished else 2
-                        quit_asked = now
-                        print("The drone may still be FLYING. Press ESC again to quit anyway.", flush=True)
-                if window.held & {"w", "a", "s", "d", "up", "down", "left", "right"}:
-                    pilot = sticks(window.held)
+                now, said = time.monotonic(), pilot.note
+                keys = pilot.keys(now, space=mission.phase == Phase.MANUAL)
+                if pilot.quit:
+                    return 0 if finished else 2
+                if pilot.note != said:
+                    print(pilot.note, flush=True)
+                lost = pilot.watch(now)
+                flown = "space" in keys or FLIGHT_KEYS & window.held
                 state = estimator.state(now)
                 heard = link.last_reply_time
-                controls = mission.step(now, state, now - heard if heard else math.inf, pilot, stop,
-                                        estimator.drift)
+                controls = mission.step(now, state, math.inf if lost or not heard else now - heard,
+                                        pilot.sticks() if flown else None, "x" in keys, estimator.drift)
                 link.set(controls)
                 estimator.sent(now, controls)
                 if state:
@@ -285,13 +202,16 @@ def fly(o):
                     recorder.event("phase", phase=phase, why=why)
                     print(f"{phase}{': ' + why if why else ''}", flush=True)
                     finished |= why == "mission complete"
+                    if phase == Phase.MANUAL and why != "pilot input":
+                        pilot.flying = None         # the mission couldn't tell, or saw it flying
                 if mission.done:
                     ended = ended or now
                     if mission.phase == Phase.LANDED or (o.unattended and now - ended > 3):
                         return 0 if finished and mission.phase == Phase.LANDED else 2
                 frame = video.latest()
                 where = (f"x={state.x:+.2f} y={state.y:+.2f} z={state.z:.2f}" if state else "no position")
-                window.draw(frame.image if frame else None, f"{mission.phase}  {mission.reason}  {where}", HELP)
+                window.draw(frame.image if frame else None, f"{mission.phase}  {mission.reason}  {where}", HELP,
+                            alert=pilot.alert(now))
                 due = max(due + 0.05, time.monotonic())
                 time.sleep(max(0, due - time.monotonic()))
     finally:
@@ -305,7 +225,6 @@ COURSE_HELP = ("1-7 start a stage   any flight key takes over   SPACE take off o
                "X EMERGENCY STOP   C camera   V screen (both on the ground)   ESC quit")
 SWITCHES = {"c": (6, "camera"), "v": (9, "screen")}
 BIG = 28                    # kB; pictures this large came before nearly every video break
-FLIGHT_KEYS = {"w", "s", "a", "d", "up", "down", "left", "right"}
 
 
 def write_notes(folder, o):
@@ -331,66 +250,55 @@ def course(o):
     flight = Course(recorder.event, STRIP)
     window = Window(f"OpenM20 course: {o.host}")
     print(COURSE_HELP, *(f"  {n}  {s.name}" for n, s in STAGES.items()), sep="\n", flush=True)
-    said, note, frame, quit_asked, presses, stalls = "", "", None, -9.0, 0, 0
+    pilot = Pilot(link, window, recorder.event)
+    said, frame, broken = "", None, ""
     shown = {"c": 1, "v": 1}        # which camera and screen we think is on
     began = time.monotonic()
     try:
         with link, video:
             while True:
                 now = time.monotonic()
-                keys = window.pressed()
-                if (FLIGHT_KEYS | {"x"}) & (window.held | set(keys)):
+                keys = pilot.keys(now)
+                if (FLIGHT_KEYS | {"x", "space", "escape", "quit"}) & (window.held | set(keys)):
                     flight.cancel("pilot", now)
+                if pilot.quit:
+                    return 0
                 for key in keys:
-                    if key == "x":
-                        link.emergency_stop()
-                        recorder.event("emergency stop")
-                        note = "EMERGENCY STOP sent"
-                    elif key == "space":
-                        if flight.may_press(now):
-                            ok = link.press_toggle()
-                            presses += ok
-                            recorder.event("toggle", accepted=ok)
-                            note = "take off / land pressed" if ok else "too soon: press ignored"
-                        else:
-                            note = "SPACE not sent"
-                    elif key in SWITCHES:
-                        if presses % 2:
-                            note = "camera keys work only on the ground"
+                    if key in SWITCHES:
+                        if pilot.flying is not False:
+                            pilot.note = "camera keys work only on the ground"
                             continue
                         command, name = SWITCHES[key]
                         shown[key] = 3 - shown[key]
                         link.switch(command, shown[key])
                         video.restart()
                         recorder.event("switch", what=name, number=shown[key])
-                        note = f"{name} {shown[key]} asked for (0{command} 0{shown[key]})"
-                    elif key in ("escape", "quit"):
-                        flight.cancel("pilot", now)
-                        if presses % 2 == 0 or now - quit_asked < 3:
-                            return 0
-                        quit_asked = now
-                        note = "The drone may still be FLYING. Land first, or press ESC again."
+                        pilot.note = f"{name} {shown[key]} asked for (0{command} 0{shown[key]})"
                     elif key.isdigit() and int(key) in STAGES and not FLIGHT_KEYS & window.held:
                         flight.start(int(key), now)
-                        note = ""
+                        pilot.note = ""
 
                 new = video.latest()
                 if new is not None and new is not frame:
                     frame = new
-                    flight.see(flight.locator.detect(frame.image), frame.captured, time.monotonic(),
-                               frame.image)
+                    try:
+                        flight.see(flight.locator.detect(frame.image), frame.captured, time.monotonic(),
+                                   frame.image)
+                    except Exception as e:      # the pilot still needs the link
+                        flight.cancel("vision failed", time.monotonic())
+                        if repr(e) != broken:
+                            broken = repr(e)
+                            recorder.event("vision failed", why=broken)
+                            print(f"Vision failed: {broken}", file=sys.stderr, flush=True)
                     if flight.fix and flight.fix.time == frame.captured:
                         f = flight.fix
                         recorder.event("fix", x=f.x, y=f.y, z=f.z, heading=f.heading, error=f.error,
                                        tags=f.tag_ids, age=time.monotonic() - f.time)
                 now = time.monotonic()
                 video_age = now - (frame.arrived if frame else began)
-                if presses:                 # before take off a drop doesn't matter
-                    replied = link.last_reply_time or began
-                    gaps = [gap for _, gap in link.stalls[stalls:]]
-                    flight.watch(now - replied, max(gaps, default=0), now)
-                stalls = len(link.stalls)
-                link.set(flight.step(now, video_age) or sticks(window.held))
+                if lost := pilot.watch(now):
+                    flight.cancel(f"link lost ({lost})", now)
+                link.set(flight.step(now, video_age) or pilot.sticks())
 
                 if flight.note != said:
                     said = flight.note
@@ -401,11 +309,9 @@ def course(o):
                           f"{'video OK' if video_age < 1 else 'NO VIDEO'}   "
                           f"{video.picture_kb:.0f} kB{' TOO BIG' if video.picture_kb >= BIG else ''}   "
                           f"{describe(fix)}")
-                alert = (f"{LOOK}\nFlying? Press SPACE {'again' if flight.confirming(now) else 'twice'}"
-                         " to land." if flight.may_have_landed else
-                         "NO VIDEO. Watch the drone. SPACE still lands." if presses % 2 and video_age > 1
-                         else f"CHECK THE TAGS: {flight.misplaced}" if flight.misplaced else "")
-                window.draw(frame.image if frame else None, status, f"{said}   {note}", alert=alert)
+                alert = pilot.alert(now, video_age < 1) or (
+                    f"CHECK THE TAGS: {flight.misplaced}" if flight.misplaced else "")
+                window.draw(frame.image if frame else None, status, f"{said}   {pilot.note}", alert=alert)
                 time.sleep(0.01)
     finally:
         window.close()

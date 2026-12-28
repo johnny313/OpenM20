@@ -41,10 +41,6 @@ LEG_LIMIT = 60.0        # seconds
 SPEED_RANGE = 0.38 * SPEED, 2.55 * SPEED    # tests/test_course.py covers 0.45 to 2.2; +-15% to measure
 GOOD_FIT = 3.0          # see steer.measure
 
-LOST_REPLIES, LOST_SENDING = 2.5, 0.5     # seconds
-CONFIRM = 10.0           # seconds in which a second press counts as "I looked"
-LOOK = "LINK LOST: it may have landed. LOOK at the drone."
-
 # (pitch, seconds). The first two pushes are quick, before wind can carry the drone off the strip.
 PUSHES = ((0, 0.2), (20, 1.2), (0, 0.3), (-20, 1.2), (0, 1), (30, 1.5), (0, 1), (-30, 1.5), (0, 1))
 ENOUGH_PUSHES = 3.2     # seconds: both directions done once
@@ -79,7 +75,6 @@ class Course:
         self.speed = self.lag = self.delay = None
         self.fix, self._fix_seen = None, float("-inf")
         self._seen, self._aside, self._wrong = {}, 0, {}
-        self.may_have_landed, self._warned = False, float("-inf")
 
     # -- stages --
     def rows(self, gap):
@@ -331,32 +326,3 @@ class Course:
         if ahead and way * (state.y - min(ahead, key=lambda y: way * y)) > OVERDUE:
             return "expected tag not found"
         return None
-
-    # -- the take off/land button --
-    def watch(self, reply_age, send_gap, now):
-        """Notice a link drop in flight. The drone lands itself when it stops hearing us.
-
-        Lost video doesn't count: on 2026-12-28 it stopped 29 times in two flights while the drone
-        flew on, and holding back the button then kept the pilot from landing.
-        """
-        lost = ("replies" if reply_age > LOST_REPLIES
-                else "sending" if send_gap > LOST_SENDING else None)
-        if lost:
-            self.cancel(f"link lost ({lost})", now)
-            if not self.may_have_landed:
-                self.log("link lost", what=lost)
-            self.may_have_landed = True
-
-    def confirming(self, now):
-        """Has a press been held back, so that the next one counts?"""
-        return now - self._warned <= CONFIRM
-
-    def may_press(self, now):
-        """Ask before every take off/land press. After a link drop, only a second press counts."""
-        self.cancel("pilot", now)
-        if self.may_have_landed and not self.confirming(now):
-            self._warned = now
-            self.log("press held back")
-            return False
-        self.may_have_landed, self._warned = False, float("-inf")
-        return True

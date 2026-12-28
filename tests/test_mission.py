@@ -116,7 +116,7 @@ def test_pilot_input_takes_over_at_once_for_good(phase):
     w = World()
     if phase == Phase.LANDING:
         w.reach(Phase.GOTO)
-        w.replies = False
+        w.m.y = 2.6                     # outside the geofence
     w.reach(phase)
     presses, mine = w.presses, P.Controls(roll=150)
     w.fly(0.06, pilot=mine)
@@ -154,29 +154,31 @@ def test_no_tag_after_take_off_lands():
     assert w.mission.phase == Phase.MANUAL      # it never saw where it was
 
 
-def test_lost_replies_land():
+def test_lost_replies_hand_over_without_a_press():
     w = flying()
     w.replies = False
-    assert 2.4 < w.reach(Phase.LANDING) < 2.7
-    w.assert_lands("link lost")
-    assert w.mission.phase == Phase.MANUAL
+    assert 2.4 < w.reach(Phase.MANUAL) < 2.7
+    assert "link lost" in w.mission.reason and centred(w.sent)
+    w.fly(10)
+    assert w.presses == 1 and w.m.mode == "flying"      # it still hears us, so it hovers
 
 
-def test_link_lost_during_take_off_lands():
+def test_link_lost_during_take_off_hands_over():
     w = World()
     w.reach(Phase.TAKING_OFF)
     w.replies = False
-    w.assert_lands("link lost")
+    w.reach(Phase.MANUAL)
+    assert "link lost" in w.mission.reason and w.presses == 1
 
 
-def test_link_lost_both_ways_presses_once():
+def test_link_lost_both_ways_never_presses():
     w = flying()
     w.replies = w.video = w.heard = False
     w.fly(15)
-    assert w.m.mode == "ground" and w.presses == 2      # it landed itself, unable to hear us
+    assert w.m.mode == "ground" and w.presses == 1      # it landed itself, unable to hear us
     w.replies = w.video = w.heard = True
     w.fly(20)
-    assert w.m.mode == "ground" and w.presses == 2
+    assert w.m.mode == "ground" and w.presses == 1
 
 
 def test_blocked_centres_the_sticks_then_lands():
@@ -252,7 +254,8 @@ def test_emergency_stop():
 
 
 def test_known_risk_land_can_make_a_self_landed_drone_take_off():
-    """Not wanted, but accepted: the choice is to land whenever link or video is lost.
+    """Not wanted, but accepted: the choice is to land when video is lost for long. Lost
+    replies hand over to the pilot instead, but here they still arrive.
 
     The drone stops hearing us while its replies still arrive, so it lands by itself. We press
     "land" for the missing video just as it hears us again. The button is a toggle.

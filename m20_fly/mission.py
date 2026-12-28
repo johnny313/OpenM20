@@ -5,7 +5,7 @@ thread of its own.
 
 Take off and land are one button, so a second press undoes the first. The mission
 therefore presses at most twice: once to take off and once to land. If the drone may
-still be flying after that, it hands over to the pilot instead of pressing again.
+still be flying after that, or the link is lost, it hands over to the pilot instead of pressing again.
 """
 import math
 import tomllib
@@ -14,6 +14,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from .control import Controller, Target
+from .link import NO_REPLY
 from .tags import Grid
 from .types import Controls
 
@@ -25,7 +26,6 @@ LOST = 5.0              # no position (so also no video) this long: land
 CLIMB_TIME = 2.5        # without a position after take off, climb this long to find a tag,
 CLIMB = Controls(throttle=208)          # quickly, before the wind carries it off: 0.6 m/s
 NO_TAG = 10.0           # no position this long after take off: land
-NO_REPLY = 2.5          # no reply this long: the link is lost, land. Gaps of 2 s are normal
 DISAGREE = 0.25         # m/s between the speed the sticks ask for and the one we see
 BLOCKED_AFTER = 1.0
 BLOCKED_LAND = 5.0
@@ -126,7 +126,9 @@ class Mission:
 
         flown = now - self._pressed
         if reply_age >= NO_REPLY:
-            return self._start_landing(now, "link lost")
+            # It lands itself when it stops hearing us, and a press could make it take off again.
+            self._go(Phase.MANUAL, now, "link lost: it may have landed. Pilot, look and take over")
+            return Controls()
         if flown > MAX_FLIGHT:
             return self._start_landing(now, "flown too long")
         if self.phase == Phase.TAKING_OFF:
@@ -239,7 +241,7 @@ class Mission:
         elif now - self._landing >= LAND_TIME:
             if age <= STALE and state.z > DOWN:
                 self._go(Phase.MANUAL, now, "still flying after landing: pilot, take over")
-            elif self.reason in ("link lost", "no position or video", "no tag after take off"):
+            elif self.reason in ("no position or video", "no tag after take off"):
                 self._go(Phase.MANUAL, now, "can't see whether it landed: pilot, take over")
             else:
                 self._go(Phase.LANDED, now)
