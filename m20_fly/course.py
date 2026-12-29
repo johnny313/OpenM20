@@ -51,9 +51,10 @@ GOOD_FIT = 3.0          # see steer.measure
 # (pitch, seconds). The first two pushes are quick, before wind can carry the drone off the strip.
 PUSHES = ((0, 0.2), (20, 1.2), (0, 0.3), (-20, 1.2), (0, 1), (30, 1.5), (0, 1), (-30, 1.5), (0, 1))
 ENOUGH_PUSHES = 3.2     # seconds: both directions done once
-# Until stage 2 has measured the drone, it keeps to the line gently with a guess: the ground
-# tracking of three flights on 2026-12-28 gave 0.2 to 0.5 m/s at 30.
-GUESS = dict(speed=0.4 / 30, lag=0.4, delay=0.4, limit=15)
+# Until stage 2 has measured the drone, stages 2 and 3 use a guess: the ground tracking of three
+# flights on 2026-12-28 gave 0.2 to 0.5 m/s at 30. Stage 2 only steers gently, beside its pushes.
+GUESS = dict(speed=0.4 / 30, lag=0.4, delay=0.4)
+GENTLE = 15             # stick units
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,7 @@ class Course:
         self._sharpness, self._sharp = sharpness, deque(maxlen=SHARP_OVER)
         self.stage, self.note = None, "press 1 to 7 to start a stage"
         self.speed = self.lag = self.delay = None
+        self._untested = False      # stage 2 measured a speed outside what was tested
         self.fix, self._fix_seen = None, float("-inf")
         self._seen, self._aside, self._wrong = {}, 0, {}
 
@@ -120,7 +122,9 @@ class Course:
         self.flow, self._moved = self._new_flow(), float("-inf")
         if stage.kind != "still":
             # `blind` does without ground tracking and steers nothing: it shows what tracking adds.
-            known = GUESS if stage.kind == "push" else dict(speed=self.speed, lag=self.lag, delay=self.delay)
+            known = dict(speed=self.speed, lag=self.lag, delay=self.delay) if self.speed else GUESS
+            if stage.kind == "push":
+                known = dict(GUESS, limit=GENTLE)
             self.steering, self.blind = (self._new_steering(**known) for _ in range(2))
         if stage.kind in ("hold", "fly"):
             near, far = self._ys[0], self._ys[-1]
@@ -149,7 +153,9 @@ class Course:
             return "too far to the side"
         if stage.kind == "push":
             return None
-        if self.speed is None:
+        if self._untested:
+            return "stage 2 measured a speed outside what was tested"
+        if self.speed is None and stage.kind != "hold":
             return "stage 2 has not given a usable speed"
         if stage.gap and not (abs(f.y - self._ys[0]) < 0.6 and self._allowed(self._seen)):
             return "line up over the start of the strip"
@@ -174,6 +180,7 @@ class Course:
             return
         speed, lag, delay, drift, misfit = got
         good = misfit < GOOD_FIT and SPEED_RANGE[0] < speed < SPEED_RANGE[1]
+        self._untested = not good
         self.log("measured", speed=speed, lag=lag, delay=delay, drift=drift, misfit=misfit, usable=good)
         self.note += (f". {speed * 30:.2f} m/s at 30, drift {math.hypot(*drift):.2f} m/s"
                       f"{'' if good else ': OUTSIDE WHAT WAS TESTED, land now'}")

@@ -212,7 +212,7 @@ def test_limits_hand_over_to_the_pilot():
 
 def test_stages_refuse_a_bad_start():
     f = Flight()
-    assert not f.c.start(3, f.now) and "stage 2" in f.c.note
+    assert not f.c.start(4, f.now) and "stage 2" in f.c.note
     f.stage(2)
     f.m.y = 0.0
     f.run(0.6)
@@ -225,11 +225,22 @@ def test_stages_refuse_a_bad_start():
     assert not f.c.start(1, f.now) and "height" in f.c.note
 
 
+@pytest.mark.parametrize("scale", [0.4, 0.65, 1.0])
+def test_holds_without_stage_2(scale):
+    f = Flight(scale=scale, delay=0.3, weather=steady((0.1, 0.05)))
+    f.m.x, f.m.y = 0.3, -0.3
+    f.run(0.6)
+    begin = len(f.track)
+    assert f.c.speed is None and f.stage(3)["done"]
+    late = np.array([t[:2] for t in f.track[begin + 1000:]])
+    assert np.hypot(*late.T).max() < 0.35
+
+
 def test_untested_speed_is_refused():
     f = Flight(scale=3.0)
     f.stage(2)
     assert f.c.speed is None
-    assert not f.c.start(3, f.now) and "OUTSIDE" not in f.c.note
+    assert not f.c.start(3, f.now) and "outside what was tested" in f.c.note
 
 
 def test_tags_out_of_order_stop_and_refuse_stages():

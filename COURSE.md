@@ -10,8 +10,8 @@ most of them, while all of them count for the safety limits and for judging the 
 | Key | Stage | Tags the steering may use |
 |---|---|---|
 | 1 | Hover, sticks centred, 20 s | none: measures drift |
-| 2 | Short pushes forward and back, 9 s, keeping gently to the line and heading | all: measures speed, needed by the rest |
-| 3 | Hold position over the middle, 20 s | all |
+| 2 | Short pushes forward and back, 9 s, keeping gently to the line and heading | all: measures speed, needed by stages 4 to 7 |
+| 3 | Hold position over the middle, 20 s. Works without stage 2, with a guessed speed | all |
 | 4 | Fly the strip and back | all |
 | 5 | Same | every 1.5 m |
 | 6 | Same | every 3.0 m |
