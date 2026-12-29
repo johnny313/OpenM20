@@ -214,7 +214,8 @@ def test_failing_vision_leaves_the_pilot_in_control(monkeypatch, drone):
 def test_the_whole_flight(drone, monkeypatch):
     """All seven stages, with wind and video delay. The rehearsal for the real flight."""
     from m20_sim.conditions import Conditions
-    d = strip(drone, seed=1, conditions=Conditions(wind=0.07, gusts=0.05, video_delay=0.2))
+    # With the rest of the way this makes about 0.18 s; the real drone has 0.15
+    d = strip(drone, seed=1, conditions=Conditions(wind=0.07, gusts=0.05, video_delay=0.1))
 
     def plan(tap, hold, free, until, flight):
         def nudge(axis, less, more, goal):      # as the pilot would, back to the line

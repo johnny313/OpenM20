@@ -12,10 +12,18 @@ most of them, while all of them count for the safety limits and for judging the 
 | 1 | Hover, sticks centred, 20 s | none: measures drift |
 | 2 | Short pushes forward and back, 9 s, keeping gently to the line and heading | all: measures speed. Optional: the steering uses the response seen in the flights of 2026-12-28 and 29 |
 | 3 | Hold position over the middle, 20 s | all |
-| 4 | Fly the strip and back | all |
+| 4 | Line up, then fly the strip and back | all |
 | 5 | Same | every 1.5 m |
 | 6 | Same | every 3.0 m |
 | 7 | Same | only the ends, 5.25 m apart |
+
+**Stages 4 to 7 line up by themselves.** Press the key with any tag in view, up to 0.9 m off the line and
+45 degrees turned; within 0.7 m is much safer, because further out the tags leave the picture. Height stays
+yours: about 3 m. The code uses every tag to get onto the line and face along it, flies to 0.2 m past tag 23,
+and waits until it is within 0.35 m, slower than 0.3 m/s and within 10 degrees for 1 s, with tag 23 in
+view. Only then are tags hidden: the window changes from "lining up" to "go". After 30 s without
+getting steady it says "could not line up" and you have control. In light simulated wind it took 5 s, at
+times 11 s. Nothing seen while lining up counts towards the result.
 
 Between tags the code follows the ground in the picture, so it notices gusts. The pages of
 ignored tags are masked out, or tracking would get help that bare ground doesn't give. Fly over
@@ -24,7 +32,7 @@ gives 28 kB or more, asphalt about 17 kB; the window shows the size and says TOO
 2 m or more from any gravel. A perfectly plain floor may be too smooth for tracking.
 
 A stage ends with the sticks centred and "You have control" if video stops for 1 s, no tag
-is read for 1.5 s (4 s while the code can follow the ground in the picture), height leaves 2 to 4 m (no stage starts below 2.5 m), the drone is over 0.8 m off the line, or an expected
+is read for 1.5 s (4 s while the code can follow the ground in the picture), height leaves 2 to 4 m (no stage starts below 2.5 m), the drone is over 0.8 m off the line (1.1 m while lining up), or an expected
 tag hasn't shown up 1 m past where it should be. It also ends, and none will start, while the window
 says CHECK THE TAGS: two tags in view don't lie as they should. Failing stages 6 and 7 is a result, not a fault.
 
@@ -102,8 +110,8 @@ straight down. One person flies and one watches.
    line up over the middle, facing tag 16.
    Tap the right and up arrows first: x must rise, then y. If either falls, land, because the
    code would steer the wrong way.
-3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 23,
-   where stage 4 ends. Go on only if the last stage looked controlled, and repeat stage 2
+3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 4 to 7 fly to tag 23
+   themselves; wait for "go" in the window. Go on only if the last stage looked controlled, and repeat stage 2
    or land if it says the drone is much livelier than expected.
 4. **Land by 3 minutes**, whatever is left, until we know why the drone fell on 2026-12-28, 232 s after
    take off, with the sticks centred and the link working.
@@ -118,6 +126,7 @@ Fill in `notes.md` in the run's folder and **back the folder up the same day**; 
 | `fix` | position from all tags, one picture at a time, corrected for leaning while stages 2 to 7 run. The picture arrived `age` seconds before `time` |
 | `nav` | what the steering believed, its target and its sticks |
 | `found` | how far off it was when a tag reappeared, and after how long. `blind_dx`, `blind_dy`: the same without ground tracking |
+| `lined up` | the tags are hidden from here on; how long lining up took and where it was |
 | `measured` | speed, lag, delay and drift from stage 2 |
 | `stage`, `stage end` | which rows it could use; whether it finished, or why not |
 

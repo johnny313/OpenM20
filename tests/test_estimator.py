@@ -149,6 +149,22 @@ def test_bunched_pictures_dont_look_like_speed():
     assert max(map(abs, (s.vx, s.vy, s.vz))) < 0.05
 
 
+def test_a_fast_slide_is_believed_once_it_lasts():
+    """As on 2026-12-29, when it slid over 1 m to the right and every motion was refused."""
+    def after(*speeds):
+        e = Estimator()
+        for i in range(20):
+            e.add_fix(PoseFix(i * 0.08, 0, 0, 3, 0, (1,), 0.02), i * 0.08)
+        for i, speed in enumerate(speeds):
+            e.add_motion(Motion(1.52 + i * 0.08, 1.6 + i * 0.08, speed * 0.08 / 3, 0, 0, 0))
+        return e.state(1.52 + len(speeds) * 0.08).vx
+    assert abs(after(2.5)) < 0.1                    # one alone may be a wrong match
+    assert abs(after(2.5, 2.4)) < 0.1               # two may be the drone leaning over
+    assert abs(after(2.5, -2.5, 2.5, -2.5)) < 0.1   # these disagree
+    assert abs(after(2.5, 2.5, 0.0, 2.5, 2.5)) < 0.1    # and these don't last
+    assert after(2.5, 2.4, 2.5, 2.4) == pytest.approx(2.4, abs=0.2)
+
+
 @pytest.mark.slow
 def test_yaw_response_in_the_real_flight(tmp_path):
     """The two large turns with the camera pointing down, seen by picture motion alone.

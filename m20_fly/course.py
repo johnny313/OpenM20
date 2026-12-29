@@ -47,6 +47,17 @@ OVERDUE_AT_END = 3.0    # seconds without a tag after reaching the end of a leg
 IN_VIEW = 0.4           # metres before a row at which it comes into view, 3 m up
 NEAR = 0.4              # metres from the target that count as there
 LEG_LIMIT = 60.0        # seconds
+
+# Stages 4 to 7 first line up by themselves, with every tag, before any is hidden.
+START_ASIDE = 0.9       # metres off the line from which it may start; the tags leave the picture there
+ASIDE_LINING_UP = 1.1   # the limit in place of ASIDE meanwhile
+START_TURN = math.radians(45)
+STEADY = 0.35, 0.3, math.radians(10)    # metres, m/s and heading. In the two holds of the 2026-12-29 14:19
+STEADY_FOR = 1.0        # flight the drone kept within the first two for this long after about 3 seconds,
+                        # but never within 0.25 m and 0.15 m/s for 2 seconds
+LINE_UP_LIMIT = 30.0    # seconds
+INWARDS = 0.2           # metres past the first tag to wait at. Drifting back from there keeps it in view, and
+                        # drifting on brings up the next. Halfway, below 3 m, neither may fit in the picture
 GOOD_FIT = 3.0          # see steer.measure
 
 # (pitch, seconds). The first two pushes are quick, before wind can carry the drone off the strip.
@@ -95,6 +106,7 @@ class Course:
         self._new_steering, self._new_flow = steering, flow
         self._sharpness, self._sharp = sharpness, deque(maxlen=SHARP_OVER)
         self.stage, self.note = None, "press 1 to 7 to start a stage"
+        self._lining_up = False
         self._too_lively = False      # stage 2 found a drone much livelier than the one we know
         self.fix, self._fix_seen = None, float("-inf")
         self._seen, self._aside, self._wrong = {}, 0, {}
@@ -120,8 +132,11 @@ class Course:
             self.log("refused", stage=number, why=why)
             return False
         self.stage, self.number, self._began = stage, number, now
-        self.note = f"stage {number}: {stage.name}"
-        self.log("stage", stage=number, title=stage.name, rows=self._rows)
+        self._lining_up = stage.kind == "fly"
+        if self._lining_up:
+            self._rows, self._steady, self._on_line = self.rows(0), None, False
+        self.note = f"stage {number}: {'lining up' if self._lining_up else stage.name}"
+        self.log("stage", stage=number, title=stage.name, rows=self.rows(stage.gap))
         self._sent, self._fixes, self._motions = [], [], []
         self._aside = 0
         self.flow, self._moved = self._new_flow(), float("-inf")
@@ -131,10 +146,20 @@ class Course:
             self.steering, self.blind = (self._new_steering(**RESPONSE, limit=limit) for _ in range(2))
         if stage.kind in ("hold", "fly"):
             near, far = self._ys[0], self._ys[-1]
-            self._legs = [0.0] if stage.kind == "hold" else [near, far, near]
+            self._legs = [0.0] if stage.kind == "hold" else [far, near]
+            self._from_y = min(max(self.fix.y, self._home), far)
             self._start_leg(now)
             self._nav_seen, self._nav_y = now, self.fix.y
         return True
+
+    @property
+    def _home(self):
+        """Where the test begins: just inside the first tag."""
+        return self._ys[0] + INWARDS
+
+    @property
+    def _aside_limit(self):
+        return ASIDE_LINING_UP if self._lining_up else ASIDE
 
     def _not_ready(self, stage, now):
         f = self.fix
@@ -152,16 +177,15 @@ class Course:
             return f"height {f.z:.1f} m, climb to about 3"
         if stage.kind == "still":
             return None
-        if abs(f.heading) > math.radians(20):
+        flies = stage.kind == "fly"         # these line up by themselves
+        if abs(f.heading) > (START_TURN if flies else math.radians(20)):
             return "turn to face along the strip"
-        if abs(f.x) > 0.8 * ASIDE:
+        if abs(f.x) > (START_ASIDE if flies else 0.8 * ASIDE):
             return "too far to the side"
         if stage.kind == "push":
             return None
         if self._too_lively:
             return "stage 2 found the drone much livelier than expected. Repeat stage 2, or land"
-        if stage.gap and not (abs(f.y - self._ys[0]) < 0.6 and self._allowed(self._seen)):
-            return "line up over the start of the strip"
         return None
 
     def cancel(self, why, now):
@@ -170,7 +194,7 @@ class Course:
             self._end(why, now)
 
     def _end(self, why, now, done=False):
-        stage, self.stage = self.stage, None
+        stage, self.stage, self._lining_up = self.stage, None, False
         self.log("stage end", stage=self.number, done=done, why=why, seconds=round(now - self._began, 2))
         self.note = f"stage {self.number} {'done' if done else 'STOPPED: ' + why}. You have control"
         if stage.kind == "push" and now - self._began > ENOUGH_PUSHES:
@@ -215,7 +239,7 @@ class Course:
             fix = self.steering.level_fix(fix)
         if fix:
             self.fix, self._fix_seen = fix, now
-            self._aside = self._aside + 1 if abs(fix.x) > ASIDE else 0
+            self._aside = self._aside + 1 if abs(fix.x) > self._aside_limit else 0
         if not self.stage:
             return
         if fix:
@@ -228,7 +252,7 @@ class Course:
         if nav:
             nav = nav if nav is fix else self.steering.level_fix(nav)
             before = self.steering.state(now)
-            if before and before.fix_age > FRESH:
+            if before and before.fix_age > FRESH and not self._lining_up:
                 blind = self.blind.state(now)
                 self.log("found", after=before.fix_age, dx=nav.x - before.x, dy=nav.y - before.y,
                          turned=wrap(nav.heading - before.heading),
@@ -287,7 +311,7 @@ class Course:
             return "no tag in view"
         if unseen > FRESH and self.stage.kind != "still":
             state = self.steering.state(now)
-            if state and abs(state.x) > ASIDE:
+            if state and abs(state.x) > self._aside_limit:
                 return "too far off the line"
         if not HEIGHTS[0] < self.fix.z < HEIGHTS[1]:
             return f"height {self.fix.z:.1f} m"
@@ -328,7 +352,44 @@ class Course:
         return self._go(now, HOLD)
 
     def _fly(self, now):
-        return self._go(now, SETTLE)
+        return self._line_up(now) if self._lining_up else self._go(now, SETTLE)
+
+    def _line_up(self, now):
+        """Get onto the line, then to the start of the strip, and hide tags only once it is steady."""
+        state, controls = self.steering.state(now), Controls()
+        if now - self._began > LINE_UP_LIMIT:
+            self._end("could not line up", now)
+            return controls
+        if state:
+            near, slow, straight = STEADY
+            self._on_line |= abs(state.x) < near and abs(state.heading) < 2 * straight
+            goal = self._home if self._on_line else self._from_y
+            steady = (self._on_line and state.fix_age < FRESH and abs(state.heading) < straight
+                      and math.hypot(state.x, state.y - goal) < near
+                      and math.hypot(state.vx, state.vy) < slow)
+            if not steady:
+                self._steady = None
+            elif self._steady is None:
+                self._steady = now
+            elif (now - self._steady > STEADY_FOR
+                  and any(self.grid.row(i) == self.rows(0)[0] for i in self._seen)):
+                self._lined_up(state, now)
+                return self._go(now, SETTLE)
+            aim = state.y + max(-AHEAD, min(AHEAD, goal - state.y))
+            controls = self.steering.controls(state, (0.0, aim, 0.0))
+            self._log_nav(state, goal, controls)
+        self.steering.sent(controls, now)
+        self.blind.sent(controls, now)
+        return controls
+
+    def _lined_up(self, state, now):
+        """Hide the tags and begin the test."""
+        self._lining_up, self._rows = False, self.rows(self.stage.gap)
+        self.flow = self._new_flow()        # it may have been following pages that are now hidden
+        self._aside, self._nav_seen, self._nav_y = 0, now, state.y
+        self._start_leg(now)
+        self.note = f"stage {self.number}: go, {self.stage.name}"
+        self.log("lined up", seconds=round(now - self._began, 2), x=state.x, y=state.y, rows=self._rows)
 
     def _start_leg(self, now):
         self._leg_began, self._there = now, None

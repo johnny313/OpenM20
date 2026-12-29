@@ -30,6 +30,11 @@ SIGMAS = 5.0            # a fix further off than this, and than NEAR, is not bel
 NEAR = 0.3              # metres
 DISBELIEVED = 5         # after this many in a row, the filter is wrong instead: start again
 MAX_DRIFT = 0.6         # m/s
+SLIDE_FOR = 0.25        # seconds. When motions are refused as too fast for this long, and agree with each other
+AGREE = 0.6             # to within this many m/s, they are believed. On 2026-12-29 the drone slid over 1 m
+AGREE_WITHIN = 0.4      # at 1.4 m/s while every motion was refused. Leaning looks as fast, but is over sooner.
+                        # A gap longer than AGREE_WITHIN seconds between two of them starts the count again
+AGREED_NOISE = 0.15     # m/s
 
 
 class _Axis:
@@ -70,6 +75,7 @@ class Estimator:
         self._sent = deque()            # (time, Controls)
         self._time = self._used = None  # the filter's time, and when a fix was last used
         self._disbelieved = 0
+        self._refused = []              # (start, end, vx, vy) of the latest motions, all too fast to believe
         self._lock = threading.Lock()
 
     @property
@@ -131,8 +137,25 @@ class Estimator:
                     (z, motion.climb * z.x[0] / dt, 3 * FLOW_NOISE),
                     (turn, motion.turned / dt, FLOW_TURN_NOISE))
             off = [(axis, speed - axis.x[1], noise * rough) for axis, speed, noise in seen]
-            if any(abs(o) > SIGMAS * math.hypot(noise, math.sqrt(axis.P[1, 1])) for axis, o, noise in off):
+            wrong = [abs(o) > SIGMAS * math.hypot(noise, math.sqrt(axis.P[1, 1])) for axis, o, noise in off]
+            before, self._refused = self._refused, []
+            if any(wrong[2:]):
                 return                  # one part wrong, so don't trust the rest
+            if any(wrong):
+                vx, vy = seen[0][1], seen[1][1]
+                if before and motion.end - before[-1][1] > AGREE_WITHIN:
+                    before = []
+                while before and any(max(abs(vx - b[2]), abs(vy - b[3])) > AGREE for b in before):
+                    before = before[1:]
+                self._refused = [*before, (motion.start, motion.end, vx, vy)]
+                if motion.end - self._refused[0][0] < SLIDE_FOR - 1e-6:
+                    return
+                self._refused = []
+                for axis, speed in (x, vx), (y, vy):    # a real slide: start again from its speed
+                    axis.x[1] = speed
+                    axis.P[1, :] = axis.P[:, 1] = 0
+                    axis.P[1, 1] = AGREED_NOISE ** 2
+                off = off[2:]
             for axis, o, noise in off:
                 axis.see(1, o, noise)
 

@@ -2,6 +2,7 @@
 import math
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -33,6 +34,13 @@ def steady(wind):
 def ready(wind=(0, 0), **kw):
     """A flight over the middle of the strip."""
     return Flight(weather=steady(wind), **kw)
+
+
+def lined_up(c, y, now=0.1):
+    """Start stage 7 and skip its lining up."""
+    assert c.start(7, now), c.note
+    assert c._lining_up
+    c._lined_up(SimpleNamespace(x=0, y=y), now)
 
 
 def measured(f):
@@ -71,14 +79,43 @@ def test_hidden_tags_never_reach_the_steering():
 
     class Spy(Steering):
         def fix(self, f, now):
-            used.append(f.tag_ids)
+            used.append((self.now_testing(), f.tag_ids))
             super().fix(f, now)
     f = ready(steering=Spy)
-    f.m.x, f.m.y = 0.0, f.c.row_y(START)
+    Spy.now_testing = lambda self: not f.c._lining_up
+    f.m.x, f.m.y = 0.4, f.c.row_y(START - 2)
     f.run(0.6)
-    used.clear()
     assert f.stage(7)["done"]
-    assert {i for ids in used for i in ids} == {FAR, NEAR}
+    ids = lambda testing: {i for t, tags in used if t == testing for i in tags}
+    assert ids(True) == {FAR, NEAR}
+    assert len(ids(False)) >= 3                 # lining up may use them all
+    names = [name for name, _ in f.events if name != "nav"]
+    assert names[:2] == ["stage", "lined up"] and "found" not in names[:names.index("lined up")]
+
+
+# The first four places are where the real flight of 2026-12-29 14:19 was refused or lost the tags.
+@pytest.mark.parametrize("x, y, yaw", [(0.67, -2.92, 0), (0.72, -2.64, 3), (0.33, -2.52, 20), (0.55, -2.59, -4),
+                                       (0.5, 0, -30), (-0.6, 2.6, 0)])
+def test_lines_up_from_anywhere_over_the_strip(x, y, yaw):
+    f = ready(wind=(0.1, 0.1))
+    f.m.x, f.m.y, f.m.yaw = x, y, yaw
+    f.run(0.6)
+    assert f.c.start(7, f.now), f.c.note
+    assert "lining up" in f.c.note
+    while f.c._lining_up:
+        f.run(0.1)
+    assert f.c.stage and "go" in f.c.note, f.c.note
+    assert abs(f.m.x) < 0.45 and abs(f.m.y - f.c._home) < 0.45 and abs(math.remainder(f.m.yaw, 360)) < 12
+    assert NEAR in f.c._seen
+
+
+def test_gives_up_when_it_cannot_line_up(monkeypatch):
+    monkeypatch.setattr(C, "STEADY", (0.35, 0.0, 0.2))
+    f = ready()
+    end = f.stage(5)
+    assert end["why"] == "could not line up" and end["seconds"] == pytest.approx(C.LINE_UP_LIMIT, abs=0.2)
+    assert f.c.step(f.now, 0) is None and "You have control" in f.c.note
+    assert "lined up" not in [name for name, _ in f.events]
 
 
 @pytest.mark.parametrize("x, y, yaw", [(0, -1.9, 0), (0.35, -1.2, 0.1), (-0.5, 0.8, -0.2), (0.1, 1.9, 0)])
@@ -95,7 +132,7 @@ def test_hidden_pages_are_not_tracked(x, y, yaw):
     image = view(x, y, 3.0, yaw, grid=GRID)
     begin = view(0, GRID.centre(NEAR)[1], 3.0, 0.0, grid=GRID)
     c.see(c.locator.detect(begin), 0, 0, begin)
-    assert c.start(7, 0), c.note
+    lined_up(c, -2.6)
     c.see(c.locator.detect(image), 0.1, 0.1, image)
     visible = np.zeros((352, 640), bool)        # every pixel that a hidden tag's sheet changes
     bare = view(x, y, 3.0, yaw, grid=Grid(1, 1, size=0.17, spacing=0.6), camera=c.locator.camera)
@@ -117,7 +154,7 @@ def test_no_tracking_when_the_hidden_pages_cannot_be_placed():
     c = C.Course(flow=Tracker, sharpness=lambda image: math.inf)
     begin = view(0, GRID.centre(NEAR)[1], 3.0, 0.0, grid=GRID)
     c.see(c.locator.detect(begin), 0, 0, (0, 0, 3, 0))
-    assert c.start(7, 0)
+    lined_up(c, -2.6)
     c.see(c.locator.detect(begin), 0.1, 0.1, (0, 0, 3, 0))
     before = c.flow
     c.see({}, 0.2, 0.2, (0, 0, 3, 0))
@@ -210,10 +247,12 @@ def test_limits_hand_over_to_the_pilot():
 
 def test_stages_refuse_a_bad_start():
     f = Flight()
-    assert not f.c.start(7, f.now) and "start of the strip" in f.c.note
     f.m.yaw = 40
     f.run(0.6)
     assert not f.c.start(3, f.now) and "turn" in f.c.note
+    f.m.yaw = 60                                    # too far even for the stages that line up
+    f.run(0.6)
+    assert not f.c.start(7, f.now) and "turn" in f.c.note
     f.m.z, f.m.y, f.m.yaw = 1.5, f.c.row_y(START), 0
     f.run(0.6)
     assert not f.c.start(1, f.now) and "height" in f.c.note
