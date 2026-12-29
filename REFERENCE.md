@@ -611,7 +611,7 @@ the M20 this way.
 Not yet measured on a real M20:
 
 - [x] What it does when packets stop: it lands itself, as confirmed by the project owner.
-  Not recorded: how long a gap triggers it, and whether it goes on if the link returns
+  A Wi-Fi drop of about 1 s was enough three times, and it went on landing although the link returned (section 13)
 - [x] Whether the GL take off/land bit really toggles: it does (section 13)
 - [x] Full contents and timing of its replies on UDP 7099 (section 5)
 - [x] Exact video codec and frame rate (section 6)
@@ -657,7 +657,8 @@ From the 2026-12-24 flight, altitude hold on. [P]
 | Picture times | the RTP time stamps are a steady 77 ms apart; pictures arrive up to 0.9 s later, in bunches |
 | Replies | go on every 0.1 s for at least 17 s after our last packet, so they don't show that it hears us (2026-12-27) |
 | Height | responds after about 0.2 s, plus 0.45 s build-up *(est.)* |
-| Roll and pitch | about 0.8 s to peak *(est.)*; 0.2 to 0.5 m/s at 30 stick units, by ground tracking in three flights, and 0.29 m/s in one full stage 2 (2026-12-28) |
+| Roll and pitch | about 0.8 s to peak *(est.)*; 0.2 to 0.5 m/s at 30 stick units, by ground tracking in three flights, and 0.29 m/s in one full stage 2 (2026-12-28). One whole flight, allowing for wind: 0.49 m/s forward and 0.42 sideways at 30, 0.4 s build-up, 0.3 s delay including the video's (2026-12-29) |
 | Drift with centred sticks | wanders 0.27, 0.38 and 0.52 m per axis in 1, 2 and 4 s in light wind; may turn 0.3 deg/s by itself (2026-12-28) |
+| Link loss | macOS dropped the Wi-Fi for about 1 s in three flights, because the network has no internet; the drone closed the video and landed each time (2026-12-28 and 29) |
 | Lens | 973 px focal length, 36° wide (tag test, 2026-12-26; distortion not measured) |
 | Battery | about 10 min in the air *(est.)* |

@@ -10,8 +10,8 @@ most of them, while all of them count for the safety limits and for judging the 
 | Key | Stage | Tags the steering may use |
 |---|---|---|
 | 1 | Hover, sticks centred, 20 s | none: measures drift |
-| 2 | Short pushes forward and back, 9 s, keeping gently to the line and heading | all: measures speed, needed by stages 4 to 7 |
-| 3 | Hold position over the middle, 20 s. Works without stage 2, with a guessed speed | all |
+| 2 | Short pushes forward and back, 9 s, keeping gently to the line and heading | all: measures speed. Optional: the steering uses the speed from the 2026-12-29 flight |
+| 3 | Hold position over the middle, 20 s | all |
 | 4 | Fly the strip and back | all |
 | 5 | Same | every 1.5 m |
 | 6 | Same | every 3.0 m |
@@ -24,7 +24,7 @@ gives 28 kB or more, asphalt about 17 kB; the window shows the size and says TOO
 2 m or more from any gravel. A perfectly plain floor may be too smooth for tracking.
 
 A stage ends with the sticks centred and "You have control" if video stops for 1 s, no tag
-is read for 1.5 s (4 s while the code can follow the ground in the picture), height leaves 2 to 4 m, the drone is over 0.8 m off the line, or an expected
+is read for 1.5 s (4 s while the code can follow the ground in the picture), height leaves 2 to 4 m (no stage starts below 2.5 m), the drone is over 0.8 m off the line, or an expected
 tag hasn't shown up 1 m past where it should be. It also ends, and none will start, while the window
 says CHECK THE TAGS: two tags in view don't lie as they should. Failing stages 6 and 7 is a result, not a fault.
 
@@ -36,6 +36,16 @@ back. **Look at the drone**, and press again within 10 s only if it is flying.
 
 **NO VIDEO** is different: the drone usually flies on, any stage ends, and SPACE lands at once.
 Watch the drone, not the window. If it has already landed, don't press SPACE.
+
+**A Mac drops the link by itself.** The drone's Wi-Fi has no internet, and macOS may "repair" that by
+reconnecting (`DNSFailureRecovery` in its log). It did so in three flights on 2026-12-28 and 29, 58 to 88 s
+after joining the Wi-Fi, for about 1 s, and each time the drone landed itself. Every recorded case came
+once per joining, so until this is fixed: join, then wait 2 minutes on the ground before take off, and
+don't rejoin. That is a precaution, not a proven cure. After a flight, this shows whether it happened:
+
+```bash
+/usr/bin/log show --last 30m --predicate 'process == "kernel" AND eventMessage CONTAINS "DNSFailureRecovery"'
+```
 
 ## Prepare
 
@@ -55,7 +65,7 @@ Watch the drone, not the window. If it has already landed, don't press SPACE.
 ```bash
 python -m m20_sim.sim --transport classic --variant gl --model-id 101 --camera down \
     --columns 1 --rows 8 --spacing 0.75 --first 16 --video-delay 0.2 \
-    --speed-scale 0.5 --gusts 0.3 --gust-time 0.5 --turning 0.3 --truth truth.jsonl
+    --speed-scale 0.63 --gusts 0.3 --gust-time 0.5 --turning 0.3 --truth truth.jsonl
 python -m m20_fly.cli course        # in a second terminal
 ```
 
@@ -92,8 +102,8 @@ straight down. One person flies and one watches.
    Tap the right and up arrows first: x must rise, then y. If either falls, land, because the
    code would steer the wrong way.
 3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 23,
-   where stage 4 ends. Go on only if the last stage looked controlled, and land if
-   stage 2 says the speed is outside what was tested.
+   where stage 4 ends. Go on only if the last stage looked controlled, and repeat stage 2
+   or land if it says the drone is much faster than expected.
 4. **Land by 3 minutes**, whatever is left, until we know why the drone fell on 2026-12-28, 232 s after
    take off, with the sticks centred and the link working.
 

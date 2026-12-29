@@ -1,5 +1,5 @@
 """Steering for the sparse-tag test: milestone 2's estimator and controller, set up with the
-speed that stage 2 measured, because control.toml holds the simulator's invented ones.
+speed the real drone showed, because control.toml holds the simulator's invented ones.
 
 Everything here works in the time of the video: the drone is where the newest picture shows
 it. The delay between the sticks and what the video shows is measured together with the speed.
@@ -17,6 +17,9 @@ from .estimator import Estimator
 SPEED = 3 / 127         # m/s per stick unit; the simulator's, invented. `measure` finds the real one
 LAG = 0.4               # seconds for the speed to build up
 DELAY = 0.0             # seconds before the video shows any answer to the sticks
+YAW_LIMIT = 30          # stick units
+GAINS = dict(position_gain=0.8, velocity_gain=3.2)   # firmer than control.toml: in simulated light
+                        # wind (scripts/stage_trials.py) it left the line a third to a half as often
 STEP = 0.02
 LEAST_NOISE = 0.03      # metres, the least error a fix is given when measuring
 TRACK_NOISE = 0.01      # metres, the error of ground tracking from one picture to the next
@@ -34,8 +37,8 @@ class Steering:
     def __init__(self, speed=SPEED, lag=LAG, delay=DELAY, limit=30):
         c = Config.load()
         axis = lambda a: replace(a, gain=speed, tau=lag, delay=delay, limit=limit)
-        c = replace(c, roll=axis(c.roll), pitch=axis(c.pitch),
-                    yaw=replace(c.yaw, delay=max(c.yaw.delay, delay), limit=limit))
+        c = replace(c, **GAINS, roll=axis(c.roll), pitch=axis(c.pitch),
+                    yaw=replace(c.yaw, delay=max(c.yaw.delay, delay), limit=min(limit, YAW_LIMIT)))
         self.estimator, self.controller = Estimator(c), Controller(c)
 
     def sent(self, controls, now):

@@ -27,22 +27,20 @@ def steady(wind):
 
 
 def ready(wind=(0, 0), **kw):
-    """A flight that has done stage 2."""
-    f = Flight(weather=steady(wind), **kw)
-    f.stage(2)
-    assert f.c.speed, f.c.note
-    return f
+    """A flight over the middle of the strip."""
+    return Flight(weather=steady(wind), **kw)
 
 
-CONDITIONS = [(scale, wind) for scale in (0.4, 1.0, 2.2) for wind in ((0, 0), (0.2, 0), (0.0, 0.2))]
+def measured(f):
+    return next(kw for name, kw in reversed(f.events) if name == "measured")["speed"]
+
+
+CONDITIONS = [(scale, wind) for scale in (0.4, 1.0, 1.6) for wind in ((0, 0), (0.2, 0), (0.0, 0.2))]
 
 
 @pytest.mark.parametrize("scale, wind", CONDITIONS)
 def test_every_stage_in_all_conditions(scale, wind):
     f = ready(scale=scale, wind=wind, delay=0.3)
-    assert f.c.speed == pytest.approx(SPEED * scale, rel=0.2)
-    f.m.x = f.m.y = 0.0
-    f.run(0.6)
     begin = len(f.track)
     assert f.stage(3)["done"]
     late = np.array([t[:2] for t in f.track[begin + 800:]])
@@ -92,7 +90,6 @@ def test_hidden_pages_are_not_tracked(x, y, yaw):
             kept.append(self._hidden)
             return out
     c = C.Course(flow=Spy)
-    c.speed, c.lag, c.delay = SPEED, 0.4, 0.0
     image = view(x, y, 3.0, yaw, grid=GRID)
     begin = view(0, GRID.centre(NEAR)[1], 3.0, 0.0, grid=GRID)
     c.see(c.locator.detect(begin), 0, 0, begin)
@@ -116,7 +113,6 @@ def test_hidden_pages_are_not_tracked(x, y, yaw):
 
 def test_no_tracking_when_the_hidden_pages_cannot_be_placed():
     c = C.Course(flow=Tracker, sharpness=lambda image: math.inf)
-    c.speed, c.lag, c.delay = SPEED, 0.4, 0.0
     begin = view(0, GRID.centre(NEAR)[1], 3.0, 0.0, grid=GRID)
     c.see(c.locator.detect(begin), 0, 0, (0, 0, 3, 0))
     assert c.start(7, 0)
@@ -143,7 +139,7 @@ def test_measuring_keeps_to_the_line_and_heading():
         f.run(0.6)
         assert f.stage(2)["done"]
         assert abs(f.m.x) < 0.4 and abs(math.remainder(f.m.yaw, 360)) < 5
-        assert f.c.speed == pytest.approx(SPEED * scale, rel=0.25)
+        assert measured(f) == pytest.approx(SPEED * scale, rel=0.25)
 
 
 def test_tracking_the_ground_bridges_unreadable_tags():
@@ -162,7 +158,7 @@ def test_tracking_the_ground_bridges_unreadable_tags():
             return None
     assert lasts(Tracker) == pytest.approx(C.NO_TAG_TRACKED, abs=0.2)
     f = Flight()
-    f.c._new_flow, f.c.speed, f.c.lag, f.c.delay = Blind, SPEED, 0.4, 0.0
+    f.c._new_flow = Blind
     assert f.c.start(3, f.now)
     f.c.locator.solve = lambda seen, time: None
     began = f.now
@@ -175,7 +171,7 @@ def test_drifting_off_the_line_without_tags_ends_the_stage():
     assert f.c.start(3, f.now)
     f.run(1)
     f.c.locator.solve = lambda seen, time: None
-    f.m.weather._mean = (1.0, 0.0)
+    f.m.weather._mean = (2.0, 0.0)
     f.run(10)
     assert f.events[-1][1]["why"] == "too far off the line"
 
@@ -212,10 +208,6 @@ def test_limits_hand_over_to_the_pilot():
 
 def test_stages_refuse_a_bad_start():
     f = Flight()
-    assert not f.c.start(4, f.now) and "stage 2" in f.c.note
-    f.stage(2)
-    f.m.y = 0.0
-    f.run(0.6)
     assert not f.c.start(7, f.now) and "start of the strip" in f.c.note
     f.m.yaw = 40
     f.run(0.6)
@@ -223,24 +215,38 @@ def test_stages_refuse_a_bad_start():
     f.m.z, f.m.y, f.m.yaw = 1.5, f.c.row_y(START), 0
     f.run(0.6)
     assert not f.c.start(1, f.now) and "height" in f.c.note
+    f.m.z = 2.4                                     # allowed in flight, but too low to start
+    f.run(0.6)
+    assert not f.c.start(1, f.now) and "climb" in f.c.note
+    f.m.z = 2.6
+    f.run(0.6)
+    assert f.c.start(1, f.now), f.c.note
+
+
+def test_a_far_goal_does_not_weaken_line_keeping():
+    f = ready(scale=0.6, delay=0.3)
+    f.m.x, f.m.y = 0.5, f.c.row_y(START)
+    f.run(0.6)
+    assert f.c.start(4, f.now)
+    f.run(4)
+    assert f.c.stage and abs(f.m.x) < 0.2
 
 
 @pytest.mark.parametrize("scale", [0.4, 0.65, 1.0])
-def test_holds_without_stage_2(scale):
+def test_holds_from_off_centre(scale):
     f = Flight(scale=scale, delay=0.3, weather=steady((0.1, 0.05)))
     f.m.x, f.m.y = 0.3, -0.3
     f.run(0.6)
     begin = len(f.track)
-    assert f.c.speed is None and f.stage(3)["done"]
+    assert f.stage(3)["done"]
     late = np.array([t[:2] for t in f.track[begin + 1000:]])
     assert np.hypot(*late.T).max() < 0.35
 
 
-def test_untested_speed_is_refused():
+def test_a_much_faster_drone_is_refused():
     f = Flight(scale=3.0)
     f.stage(2)
-    assert f.c.speed is None
-    assert not f.c.start(3, f.now) and "outside what was tested" in f.c.note
+    assert not f.c.start(3, f.now) and "much faster" in f.c.note
 
 
 def test_tags_out_of_order_stop_and_refuse_stages():

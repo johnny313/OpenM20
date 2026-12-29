@@ -8,7 +8,7 @@ simulator lasts much longer than the real drone did, its other results are too h
 runs of code since 69e69f0: before it, wrong positions ended many stages early.
 
 Each flight draws its own gusts, stick response, starting place and turning. No pilot takes over,
-the camera never tilts, and the speed that steering uses is as wrong as stage 2 gets it here.
+and the camera never tilts.
 """
 import argparse
 import json
@@ -23,24 +23,24 @@ from pathlib import Path
 import numpy as np
 
 from m20_fly.course import STAGES
-from m20_fly.steer import DELAY, LAG, SPEED
+from m20_fly.steer import SPEED
 from m20_sim.conditions import LIGHT_WIND, Weather
 from m20_sim.trial import Flight
 
 UNREAD = 0.15           # of whole tags in view were not read in run 2026-12-28-140412
 VIDEO_DELAY = 0.3       # seconds, as in the M2 gate
 RESPONSE = 0.4, 0.65    # times the simulator's stick speed: 0.28 to 0.46 m/s at 30. The real drone gave
-                        # 0.2 to 0.5 by ground tracking on 2026-12-28, and 0.29 in the one full stage 2
-MISMEASURED = 0.7, 1.8  # stage 2's speed / the true one, in most of 60 of these flights
+                        # 0.2 to 0.5 by ground tracking on 2026-12-28, and 0.42 to 0.49 on 2026-12-29
 OWN_LIMITS = "no tag in view", "too far off the line"
 
 
-def fly(seed, number, conditions, start=None):
+def fly(seed, number, conditions, start=None, wind=0.0):
     """Fly one stage. Return (seconds, why it ended or "",
     metres from the start, speed that stage 2 measured / true speed or None)."""
     rng = np.random.default_rng([seed, number])
     scale = rng.uniform(*RESPONSE)
     f = Flight(scale=scale, delay=VIDEO_DELAY, seed=seed, weather=Weather(conditions, seed))
+    f.m.weather._mean = 0.0, wind   # along the strip
     f.run(3)                    # let the gusts build up
     first = f.c.row_y(f.c.rows(0)[0])
     if start is None:
@@ -49,8 +49,6 @@ def fly(seed, number, conditions, start=None):
     f.m.x, f.m.y, f.m.z = start[:3]
     f.m.yaw = math.degrees(start[3])
     f.pictures.clear()
-    f.c.speed, f.c.lag = SPEED * scale * math.exp(rng.uniform(*np.log(MISMEASURED))), LAG
-    f.c.delay = DELAY + VIDEO_DELAY
     for _ in range(100):        # the pilot presses the key until it is accepted
         f.run(0.1)
         if f.c.start(number, f.now):
@@ -82,7 +80,7 @@ def check(pool, folders, flights, conditions):
     print("Stage 1 from the real starting places. Seconds until it ended:")
     for folder in folders:
         for start, real, why in attempts(folder):
-            got = list(pool.map(partial(fly, number=1, conditions=conditions, start=start), range(flights)))
+            got = list(pool.map(partial(fly, number=1, conditions=conditions, start=start, wind=o.wind), range(flights)))
             sim = [s for s, w, *_ in got if not w.startswith("not started")]
             if not sim:
                 print(f"  {Path(folder).name}  real {real:5.1f}  never started in the simulator")
@@ -105,6 +103,8 @@ def main():
     a.add_argument("--flights", type=int, default=100, help="for each stage or real attempt")
     a.add_argument("--jobs", type=int, default=4)
     a.add_argument("--gusts", type=float, default=LIGHT_WIND.gusts, help="m/s, 1 sigma")
+    a.add_argument("--wind", type=float, default=0.2,
+                   help="m/s towards the far end, as on 2026-12-29; negative for the other way")
     a.add_argument("--check", nargs="+", metavar="RUN", help="compare stage 1 with these real runs")
     o = a.parse_args()
     conditions = replace(LIGHT_WIND, gusts=o.gusts, frame_loss=UNREAD)
@@ -113,7 +113,7 @@ def main():
             check(pool, o.check, o.flights, conditions)
             return
         for number in o.stages:
-            got = list(pool.map(partial(fly, number=number, conditions=conditions), range(o.flights)))
+            got = list(pool.map(partial(fly, number=number, conditions=conditions, wind=o.wind), range(o.flights)))
             why = Counter(w for _, w, *_ in got if w)
             print(f"stage {number} {STAGES[number].name:22} finished {o.flights - sum(why.values()):3} of {o.flights}"
                   f"   median {statistics.median(s for s, *_ in got):5.1f} s   "

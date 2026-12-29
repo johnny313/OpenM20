@@ -27,6 +27,7 @@ from .types import Controls, Frame
 STRIP = Grid(columns=1, rows=8, spacing=0.75, first=16)     # 5.25 m; tag 16 at the far end
 
 HEIGHTS = 2.0, 4.0      # metres
+START_ABOVE = 2.5       # metres. On 2026-12-29 four stages started below 2.4 m and soon sank to 2.0
 ASIDE = 0.8             # metres off the line; 3 m up, the tags leave the picture at 0.9
 NO_VIDEO = 1.0          # seconds
 NO_TAG = 1.5            # seconds without any tag, hidden or not
@@ -45,16 +46,20 @@ OVERDUE_AT_END = 3.0    # seconds without a tag after reaching the end of a leg
 IN_VIEW = 0.4           # metres before a row at which it comes into view, 3 m up
 NEAR = 0.4              # metres from the target that count as there
 LEG_LIMIT = 60.0        # seconds
-SPEED_RANGE = 0.34 * SPEED, 2.55 * SPEED    # tests/test_course.py covers 0.4 to 2.2; +-15% to measure
 GOOD_FIT = 3.0          # see steer.measure
 
 # (pitch, seconds). The first two pushes are quick, before wind can carry the drone off the strip.
 PUSHES = ((0, 0.2), (20, 1.2), (0, 0.3), (-20, 1.2), (0, 1), (30, 1.5), (0, 1), (-30, 1.5), (0, 1))
 ENOUGH_PUSHES = 3.2     # seconds: both directions done once
-# Until stage 2 has measured the drone, stages 2 and 3 use a guess: the ground tracking of three
-# flights on 2026-12-28 gave 0.2 to 0.5 m/s at 30. Stage 2 only steers gently, beside its pushes.
-GUESS = dict(speed=0.4 / 30, lag=0.4, delay=0.4)
-GENTLE = 15             # stick units
+# How the real drone answers the sticks, from the ground tracking of the whole flight of 2026-12-29:
+# 0.49 m/s at 30 forward and 0.42 sideways. Stage 2 is too short to beat that in wind: it gave 1.06.
+RESPONSE = dict(speed=0.45 / 30, lag=0.4, delay=0.3)
+LIMIT = 45              # stick units, as the arrow keys use, to have some left against wind
+AHEAD = 0.8             # metres along the line to aim for. The controller shares one top speed between
+                        # all directions, so a far goal would leave little for getting back to the line
+GENTLE = 15             # the same in stage 2, beside its pushes
+TOO_FAST = 1.6 * SPEED  # m/s per stick unit, 1.1 m/s at 30: in simulation, faster drones than this
+                        # start to swing. Stage 2 tends to read high, so one refusal may be false
 
 
 @dataclass(frozen=True)
@@ -89,8 +94,7 @@ class Course:
         self._new_steering, self._new_flow = steering, flow
         self._sharpness, self._sharp = sharpness, deque(maxlen=SHARP_OVER)
         self.stage, self.note = None, "press 1 to 7 to start a stage"
-        self.speed = self.lag = self.delay = None
-        self._untested = False      # stage 2 measured a speed outside what was tested
+        self._too_fast = False      # stage 2 found a drone much faster than the one we know
         self.fix, self._fix_seen = None, float("-inf")
         self._seen, self._aside, self._wrong = {}, 0, {}
 
@@ -122,10 +126,8 @@ class Course:
         self.flow, self._moved = self._new_flow(), float("-inf")
         if stage.kind != "still":
             # `blind` does without ground tracking and steers nothing: it shows what tracking adds.
-            known = dict(speed=self.speed, lag=self.lag, delay=self.delay) if self.speed else GUESS
-            if stage.kind == "push":
-                known = dict(GUESS, limit=GENTLE)
-            self.steering, self.blind = (self._new_steering(**known) for _ in range(2))
+            limit = GENTLE if stage.kind == "push" else LIMIT
+            self.steering, self.blind = (self._new_steering(**RESPONSE, limit=limit) for _ in range(2))
         if stage.kind in ("hold", "fly"):
             near, far = self._ys[0], self._ys[-1]
             self._legs = [0.0] if stage.kind == "hold" else [near, far, near]
@@ -145,6 +147,8 @@ class Course:
             return "pictures too blurred, it needs more light"
         if not HEIGHTS[0] < f.z < HEIGHTS[1]:
             return f"height {f.z:.1f} m, needs {HEIGHTS[0]:.0f} to {HEIGHTS[1]:.0f}"
+        if f.z < START_ABOVE:
+            return f"height {f.z:.1f} m, climb to about 3"
         if stage.kind == "still":
             return None
         if abs(f.heading) > math.radians(20):
@@ -153,10 +157,8 @@ class Course:
             return "too far to the side"
         if stage.kind == "push":
             return None
-        if self._untested:
-            return "stage 2 measured a speed outside what was tested"
-        if self.speed is None and stage.kind != "hold":
-            return "stage 2 has not given a usable speed"
+        if self._too_fast:
+            return "stage 2 found the drone much faster than expected. Repeat stage 2, or land"
         if stage.gap and not (abs(f.y - self._ys[0]) < 0.6 and self._allowed(self._seen)):
             return "line up over the start of the strip"
         return None
@@ -174,18 +176,17 @@ class Course:
             self._measure()
 
     def _measure(self):
-        got, self.speed = measure(self._sent, self._fixes, self._motions), None
+        got = measure(self._sent, self._fixes, self._motions)
         if got is None:
             self.note += ". Speed not measured"
             return
         speed, lag, delay, drift, misfit = got
-        good = misfit < GOOD_FIT and SPEED_RANGE[0] < speed < SPEED_RANGE[1]
-        self._untested = not good
+        good = misfit < GOOD_FIT
+        self._too_fast = good and speed > TOO_FAST
         self.log("measured", speed=speed, lag=lag, delay=delay, drift=drift, misfit=misfit, usable=good)
         self.note += (f". {speed * 30:.2f} m/s at 30, drift {math.hypot(*drift):.2f} m/s"
-                      f"{'' if good else ': OUTSIDE WHAT WAS TESTED, land now'}")
-        if good:
-            self.speed, self.lag, self.delay = speed, lag, delay
+                      f"{': MUCH FASTER THAN EXPECTED, repeat stage 2 or land' if self._too_fast else ''}"
+                      f"{'' if good else ' (unsure)'}")
 
     # -- what the camera sees --
     @property
@@ -350,6 +351,7 @@ class Course:
             aim = goal
             if self.stage.kind == "fly" and self._there is None and state.fix_age > FRESH:
                 aim += self._way * (OVERDUE + NEAR)     # fly on until the tag shows up
+            aim = state.y + max(-AHEAD, min(AHEAD, aim - state.y))
             controls = self.steering.controls(state, (0.0, aim, 0.0))
             self._log_nav(state, goal, controls)
         self.steering.sent(controls, now)
