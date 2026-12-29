@@ -119,7 +119,20 @@ straight down. One person flies and one watches.
 ## Afterwards
 
 Fill in `notes.md` in the run's folder and **back the folder up the same day**; git ignores
-`runs/`. Findings go in `results/`. In `events.jsonl`:
+`runs/`. Findings go in `results/`.
+
+**Record the standard measure**, how far out the position is while tags are hidden, after each flight and after each
+committed change to finding tags, tracking or estimating position:
+
+```bash
+python scripts/position_error.py runs/<time> --save     # a new flight
+python scripts/position_error.py --save                 # new code, on every flight in the table
+```
+
+It adds to `results/position-error.csv`; commit that file. Compare versions of the code by `replayed_m`, on the same flight, and
+flights by `as_flown_m`. Neither shows how well the drone was steered: for that, see the stages finished.
+
+In `events.jsonl`:
 
 | Event | What |
 |---|---|
