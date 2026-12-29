@@ -10,7 +10,8 @@ sticks centred and the pilot takes over: this code never presses take off/land.
 `Course` has no network or screen code. See cli.course for the loop around it.
 """
 import math
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -29,6 +30,10 @@ HEIGHTS = 2.0, 4.0      # metres
 ASIDE = 0.8             # metres off the line; 3 m up, the tags leave the picture at 0.9
 NO_VIDEO = 1.0          # seconds
 NO_TAG = 1.5            # seconds without any tag, hidden or not
+NO_TAG_TRACKED = 4.0    # the same while the ground is being tracked. On 2026-12-28 tracking alone was
+                        # then typically 0.15 to 0.2 m out in daylight, and at times 0.4 to 0.8 m
+SHARP = 100             # least sharpness to start a stage. Daylight flights of 2026-12-28 had 200 to
+SHARP_OVER = 13         # 1000 (median of this many pictures), the one at dusk 5 to 50
 LEVEL = math.radians(3) # how far from level the drone usually is. On 2026-12-28 two tags in one
                         # picture showed unrelated tilts, so most of what they showed was noise
 OUT_OF_PLACE = 3        # pictures in which two tags don't match the layout, before we say so
@@ -40,12 +45,15 @@ OVERDUE_AT_END = 3.0    # seconds without a tag after reaching the end of a leg
 IN_VIEW = 0.4           # metres before a row at which it comes into view, 3 m up
 NEAR = 0.4              # metres from the target that count as there
 LEG_LIMIT = 60.0        # seconds
-SPEED_RANGE = 0.38 * SPEED, 2.55 * SPEED    # tests/test_course.py covers 0.45 to 2.2; +-15% to measure
+SPEED_RANGE = 0.34 * SPEED, 2.55 * SPEED    # tests/test_course.py covers 0.4 to 2.2; +-15% to measure
 GOOD_FIT = 3.0          # see steer.measure
 
 # (pitch, seconds). The first two pushes are quick, before wind can carry the drone off the strip.
 PUSHES = ((0, 0.2), (20, 1.2), (0, 0.3), (-20, 1.2), (0, 1), (30, 1.5), (0, 1), (-30, 1.5), (0, 1))
 ENOUGH_PUSHES = 3.2     # seconds: both directions done once
+# Until stage 2 has measured the drone, it keeps to the line gently with a guess: the ground
+# tracking of three flights on 2026-12-28 gave 0.2 to 0.5 m/s at 30.
+GUESS = dict(speed=0.4 / 30, lag=0.4, delay=0.4, limit=15)
 
 
 @dataclass(frozen=True)
@@ -67,12 +75,18 @@ STAGES = {
 HOVER, HOLD, SETTLE = 20.0, 20.0, 3.0       # seconds
 
 
+def sharpness(image):
+    """How much detail a picture holds. Blur from moving in poor light lowers it."""
+    return cv2.Laplacian(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.CV_32F).var()
+
+
 class Course:
     def __init__(self, log=lambda name, **fields: None, grid=STRIP, locator=None,
-                 steering=Steering, flow=Flow):
+                 steering=Steering, flow=Flow, sharpness=sharpness):
         self.log, self.grid = log, grid
         self.locator = locator or TagLocator(grid, level=LEVEL)
         self._new_steering, self._new_flow = steering, flow
+        self._sharpness, self._sharp = sharpness, deque(maxlen=SHARP_OVER)
         self.stage, self.note = None, "press 1 to 7 to start a stage"
         self.speed = self.lag = self.delay = None
         self.fix, self._fix_seen = None, float("-inf")
@@ -103,11 +117,12 @@ class Course:
         self.log("stage", stage=number, title=stage.name, rows=self._rows)
         self._sent, self._fixes, self._motions = [], [], []
         self._aside = 0
-        self.flow = self._new_flow()
-        if stage.kind in ("hold", "fly"):
+        self.flow, self._moved = self._new_flow(), float("-inf")
+        if stage.kind != "still":
             # `blind` does without ground tracking and steers nothing: it shows what tracking adds.
-            self.steering, self.blind = (self._new_steering(self.speed, self.lag, self.delay)
-                                         for _ in range(2))
+            known = GUESS if stage.kind == "push" else dict(speed=self.speed, lag=self.lag, delay=self.delay)
+            self.steering, self.blind = (self._new_steering(**known) for _ in range(2))
+        if stage.kind in ("hold", "fly"):
             near, far = self._ys[0], self._ys[-1]
             self._legs = [0.0] if stage.kind == "hold" else [near, far, near]
             self._start_leg(now)
@@ -122,6 +137,8 @@ class Course:
             return self.misplaced
         if f is None or now - self._fix_seen > FRESH:
             return "no tag in view"
+        if np.median(self._sharp) < SHARP:
+            return "pictures too blurred, it needs more light"
         if not HEIGHTS[0] < f.z < HEIGHTS[1]:
             return f"height {f.z:.1f} m, needs {HEIGHTS[0]:.0f} to {HEIGHTS[1]:.0f}"
         if stage.kind == "still":
@@ -182,6 +199,7 @@ class Course:
     def see(self, seen, captured, now, image):
         """Take a new picture and the tags found in it, {ID: corners}."""
         self._seen = seen
+        self._sharp.append(self._sharpness(image))
         self._check_layout(seen)
         fix = self.locator.solve(seen, captured)
         if fix:
@@ -191,11 +209,7 @@ class Course:
             return
         if fix:
             self._fixes.append(fix)
-        if self.stage.kind == "push":
-            motion = self.flow.update(Frame(image, captured, now))
-            if motion:
-                self._motions.append(motion)
-        if self.stage.kind not in ("hold", "fly"):
+        if self.stage.kind == "still":
             return
         allowed = self._allowed(seen)       # hidden tags must not help from here on
         self._track(Frame(image, captured, now), seen)
@@ -231,6 +245,8 @@ class Course:
                 outlines.append(cv2.perspectiveTransform(page, place)[0])
         motion = self.flow.update(frame, outlines)
         if motion:
+            self._motions.append(motion)
+            self._moved = frame.arrived
             self.steering.motion(motion)
 
     # -- flying --
@@ -253,8 +269,13 @@ class Course:
             return "no video"
         if self.misplaced:
             return self.misplaced
-        if now - max(self._fix_seen, self._began) > NO_TAG:
+        unseen = now - max(self._fix_seen, self._began)
+        if unseen > (NO_TAG_TRACKED if now - self._moved < FRESH else NO_TAG):
             return "no tag in view"
+        if unseen > FRESH and self.stage.kind != "still":
+            state = self.steering.state(now)
+            if state and abs(state.x) > ASIDE:
+                return "too far off the line"
         if not HEIGHTS[0] < self.fix.z < HEIGHTS[1]:
             return f"height {self.fix.z:.1f} m"
         if self._aside >= 3:        # pictures in a row: one position alone can be 0.3 m out
@@ -270,10 +291,25 @@ class Course:
         left = now - self._began
         for stick, seconds in PUSHES:
             if left < seconds:
-                return Controls(pitch=CENTER + stick)
+                break
             left -= seconds
-        self._end("", now, done=True)
-        return Controls()
+        else:
+            self._end("", now, done=True)
+            return Controls()
+        # Push along the strip, and meanwhile keep to its line and heading.
+        state, controls = self.steering.state(now), Controls(pitch=CENTER + stick)
+        if state:
+            keep = self.steering.controls(state, (0.0, state.y, 0.0))
+            controls = replace(controls, roll=keep.roll, yaw=keep.yaw)
+            self._log_nav(state, state.y, controls)
+        self.steering.sent(controls, now)
+        self.blind.sent(controls, now)
+        return controls
+
+    def _log_nav(self, state, goal, controls):
+        self.log("nav", x=state.x, y=state.y, vx=state.vx, vy=state.vy, heading=state.heading,
+                 age=state.fix_age, goal=goal, roll=controls.roll, pitch=controls.pitch,
+                 yaw=controls.yaw)
 
     def _hold(self, now):
         return self._go(now, HOLD)
@@ -308,9 +344,7 @@ class Course:
             if self.stage.kind == "fly" and self._there is None and state.fix_age > FRESH:
                 aim += self._way * (OVERDUE + NEAR)     # fly on until the tag shows up
             controls = self.steering.controls(state, (0.0, aim, 0.0))
-            self.log("nav", x=state.x, y=state.y, vx=state.vx, vy=state.vy, heading=state.heading,
-                     age=state.fix_age, goal=goal, roll=controls.roll, pitch=controls.pitch,
-                     yaw=controls.yaw)
+            self._log_nav(state, goal, controls)
         self.steering.sent(controls, now)
         self.blind.sent(controls, now)
         return controls
@@ -318,6 +352,8 @@ class Course:
     def _overdue(self, state, goal, now):
         if now - self._leg_began > LEG_LIMIT:
             return "took too long"
+        if self.stage.kind == "hold":
+            return None                 # it may use every tag, so _unsafe judges that
         unseen = now - self._nav_seen
         if unseen < NO_TAG:
             return None

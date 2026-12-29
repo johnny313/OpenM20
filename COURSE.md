@@ -10,7 +10,7 @@ most of them, while all of them count for the safety limits and for judging the 
 | Key | Stage | Tags the steering may use |
 |---|---|---|
 | 1 | Hover, sticks centred, 20 s | none: measures drift |
-| 2 | Short pushes forward and back | none: measures speed, needed by the rest |
+| 2 | Short pushes forward and back, 9 s, keeping gently to the line and heading | all: measures speed, needed by the rest |
 | 3 | Hold position over the middle, 20 s | all |
 | 4 | Fly the strip and back | all |
 | 5 | Same | every 1.5 m |
@@ -24,7 +24,7 @@ gives 28 kB or more, asphalt about 17 kB; the window shows the size and says TOO
 2 m or more from any gravel. A perfectly plain floor may be too smooth for tracking.
 
 A stage ends with the sticks centred and "You have control" if video stops for 1 s, no tag
-is seen for 1.5 s, height leaves 2 to 4 m, the drone is over 0.8 m off the line, or an expected
+is read for 1.5 s (4 s while the code can follow the ground in the picture), height leaves 2 to 4 m, the drone is over 0.8 m off the line, or an expected
 tag hasn't shown up 1 m past where it should be. It also ends, and none will start, while the window
 says CHECK THE TAGS: two tags in view don't lie as they should. Failing stages 6 and 7 is a result, not a fault.
 
@@ -54,9 +54,13 @@ Watch the drone, not the window. If it has already landed, don't press SPACE.
 
 ```bash
 python -m m20_sim.sim --transport classic --variant gl --model-id 101 --camera down \
-    --columns 1 --rows 8 --spacing 0.75 --first 16 --video-delay 0.2 --wind 0.07 --truth truth.jsonl
+    --columns 1 --rows 8 --spacing 0.75 --first 16 --video-delay 0.2 \
+    --speed-scale 0.5 --gusts 0.3 --gust-time 0.5 --turning 0.3 --truth truth.jsonl
 python -m m20_fly.cli course        # in a second terminal
 ```
+
+The last options but one are the real drone's stick response and wander in light wind, as measured on
+2026-12-28. `python scripts/stage_trials.py` flies every stage many times in them and says how often each finishes.
 
 Afterwards move `truth.jsonl`, the simulator's true position, into the new folder in `runs/`.
 
@@ -77,7 +81,7 @@ First, **propellers off**:
 - Is the picture size in the window well under 28 kB when you hold the drone over the surface?
 - `python -m pytest -q tests/test_link.py -m slow` passes on the laptop you will use.
 
-Then fly: near-calm air, clear flat ground, people kept back, local rules checked, camera
+Then fly: bright daylight (no stage starts when the pictures are too blurred), near-calm air, clear flat ground, people kept back, local rules checked, camera
 straight down. One person flies and one watches.
 
 1. Keep the laptop lid open: a sleeping laptop drops the link. On a Mac, prevent idle sleep with

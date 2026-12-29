@@ -2,12 +2,13 @@
 import math
 import time
 
+import numpy as np
 import pytest
 
 from m20_fly.link import Link
 from m20_fly.video import Video
 from m20_sim import protocol as P
-from m20_sim.conditions import Conditions, Weather
+from m20_sim.conditions import LIGHT_WIND, Conditions, Weather
 from m20_sim.score import score
 from m20_sim.sim import FlightModel
 
@@ -99,3 +100,16 @@ def test_score():
     assert s["count"] == 49 and s["median"] == pytest.approx(0.1) and s["worst"] == pytest.approx(0.1)
     assert s["heading_p95"] == pytest.approx(math.degrees(0.1))
     assert score(truth, []) is None
+
+
+def test_light_wind_wanders_as_far_as_the_real_drone():
+    """Metres per axis after 1, 2 and 4 s with the sticks centred, measured on 2026-12-28."""
+    log = np.array([row[:2] for seed in (1, 2) for row in fly(LIGHT_WIND, seed, 300)[1]]).reshape(2, -1, 2)
+    for seconds, real in ((1, 0.27), (2, 0.38), (4, 0.52)):
+        n = round(seconds / DT)
+        assert np.sqrt(np.mean((log[:, n:] - log[:, :-n]) ** 2)) == pytest.approx(real, rel=0.3)
+
+
+def test_turning_by_itself():
+    turned = {round(math.remainder(fly(Conditions(turning=0.3), seed)[0].yaw, 360), 2) for seed in range(8)}
+    assert turned == {-9.0, 9.0}

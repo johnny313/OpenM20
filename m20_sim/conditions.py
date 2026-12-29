@@ -1,6 +1,7 @@
 """Things that make flying harder, each switched on alone and repeatable with a seed.
 
-Only the video gaps are real: they come from the 2026-12-24 flight. The rest is INVENTED.
+The video gaps are real: they come from the 2026-12-24 flight. LIGHT_WIND is fitted to two flights
+of 2026-12-28. The rest is INVENTED.
 """
 import json
 import math
@@ -9,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 GAPS = Path(__file__).with_name("gaps.json")
-GUST_TIME = 2.0             # seconds a gust lasts, roughly
 AVOID_EVERY = 5.0, 20.0     # seconds between avoidance overrides
 AVOID_FOR = 0.5, 2.0
 
@@ -23,6 +23,14 @@ class Conditions:
     frame_loss: float = 0.0     # chance of losing each whole picture
     command_loss: float = 0.0   # chance of losing each packet we send to the drone
     avoidance: bool = False     # the drone sometimes ignores roll and pitch and stops
+    gust_time: float = 2.0      # seconds a gust lasts, roughly
+    turning: float = 0.0        # deg/s the drone turns by itself, left or right for a whole flight
+
+
+# How far the real drone wandered in 0.5 to 4 s with the sticks centred, from ground tracking at an
+# assumed 2.8 m. Beyond 4 s it wandered less than this, but there are few such stretches.
+# It turned 0.3 deg/s in one flight and hardly at all in the other.
+LIGHT_WIND = Conditions(gusts=0.3, gust_time=0.5, turning=0.3)
 
 
 class Weather:
@@ -31,12 +39,13 @@ class Weather:
     def __init__(self, conditions=None, seed=None):
         c = self.conditions = conditions or Conditions()
         # One generator each, so that switching one thing on doesn't change the others.
-        self._gust, self._gap, self._frame, self._command, self._avoid = (
+        self._gust, self._gap, self._frame, self._command, self._avoid, turn = (
             random.Random(f"{seed} {name}" if seed is not None else None)
-            for name in ("gust", "gap", "frame", "command", "avoid"))
+            for name in ("gust", "gap", "frame", "command", "avoid", "turn"))
         angle = self._gust.uniform(0, math.tau)
         self._mean = c.wind * math.sin(angle), c.wind * math.cos(angle)
         self._extra = [0.0, 0.0]
+        self.turning = c.turning * turn.choice((-1, 1))     # deg/s
         self._start = None
         self._stop_from = self._stop_to = 0.0
         self._gaps, self._length, self._from = (), 1.0, 0.0
@@ -53,7 +62,7 @@ class Weather:
             self._start = now
             self._next_stop(now)
         if c.gusts:
-            fade = math.exp(-dt / GUST_TIME)
+            fade = math.exp(-dt / c.gust_time)
             for i in (0, 1):
                 self._extra[i] = (self._extra[i] * fade
                                   + self._gust.gauss(0, c.gusts * math.sqrt(1 - fade ** 2)))

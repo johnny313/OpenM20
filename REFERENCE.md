@@ -657,6 +657,7 @@ From the 2026-12-24 flight, altitude hold on. [P]
 | Picture times | the RTP time stamps are a steady 77 ms apart; pictures arrive up to 0.9 s later, in bunches |
 | Replies | go on every 0.1 s for at least 17 s after our last packet, so they don't show that it hears us (2026-12-27) |
 | Height | responds after about 0.2 s, plus 0.45 s build-up *(est.)* |
-| Roll and pitch | about 0.8 s to peak *(est.)* |
+| Roll and pitch | about 0.8 s to peak *(est.)*; 0.2 to 0.5 m/s at 30 stick units, by ground tracking in three flights, and 0.29 m/s in one full stage 2 (2026-12-28) |
+| Drift with centred sticks | wanders 0.27, 0.38 and 0.52 m per axis in 1, 2 and 4 s in light wind; may turn 0.3 deg/s by itself (2026-12-28) |
 | Lens | 973 px focal length, 36° wide (tag test, 2026-12-26; distortion not measured) |
 | Battery | about 10 min in the air *(est.)* |

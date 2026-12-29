@@ -139,7 +139,7 @@ class FlightModel:
             return
         if self.mode in ("flying", "takeoff"):
             speed = self.yaw_speed if self.measured else ax(c.yaw) * p.yaw_rate
-            self.yaw = (self.yaw + speed * dt) % 360
+            self.yaw = (self.yaw + (speed + self.weather.turning) * dt) % 360
             r = math.radians(self.yaw)
             fwd, right = ax(c.pitch) * p.max_speed, ax(c.roll) * p.max_speed
             tx, ty = fwd * math.sin(r) + right * math.cos(r), fwd * math.cos(r) - right * math.sin(r)
@@ -649,6 +649,8 @@ def main():
     g = a.add_argument_group("harder conditions (repeatable with --seed; classic link)")
     g.add_argument("--wind", type=float, default=0, help="m/s, from a random direction")
     g.add_argument("--gusts", type=float, default=0, help="m/s, 1 sigma")
+    g.add_argument("--gust-time", type=float, default=Conditions.gust_time, help="seconds a gust lasts")
+    g.add_argument("--turning", type=float, default=0, help="deg/s that it turns by itself")
     g.add_argument("--video-delay", type=float, default=0, help="seconds")
     g.add_argument("--video-gaps", action="store_true", help="the real flight's video gaps")
     g.add_argument("--frame-loss", type=float, default=0, help="0..1, whole pictures")
@@ -662,7 +664,8 @@ def main():
                  loss=o.loss, reorder=o.reorder, seed=o.seed, hud=not o.no_hud,
                  camera=o.camera, spacing=o.spacing, columns=o.columns, rows=o.rows, first=o.first, truth=o.truth,
                  conditions=Conditions(o.wind, o.gusts, o.video_delay, o.video_gaps,
-                                       o.frame_loss, o.command_loss, o.avoidance),
+                                       o.frame_loss, o.command_loss, o.avoidance,
+                                       o.gust_time, o.turning),
                  policy=Policy(o.link_loss, alt_hold=not o.no_alt_hold,
                                max_speed=Policy.max_speed * o.speed_scale))
     where = (f"rtsp://{o.host}:{o.rtsp_port}/webcam, control UDP {o.control_port}" if o.transport == "classic"
