@@ -130,3 +130,12 @@ def test_waypoints_over_the_real_link():
     done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=90)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "landed" in done.stdout
+
+
+def test_slew_limits_how_fast_the_sticks_move():
+    c, last = Controller(slew=6), 0
+    for i in range(20):
+        out = c.update(State(i / 20, 0, 0, 2, 0, 0, 0, 0, 0.1), Target(3, 0, 2))
+        assert 0 <= out.roll - 128 - last <= 6
+        last = out.roll - 128
+    assert last > 15

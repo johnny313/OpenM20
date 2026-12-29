@@ -12,6 +12,7 @@ from m20_fly import cli, course
 from m20_fly.pilot import LOOK
 from m20_fly.replay import Replay
 from m20_sim import protocol as P
+from m20_sim.sim import REAL
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +86,7 @@ def fly(monkeypatch, d, plan, first=lambda tap, until: None):
 
 def strip(drone, **kw):
     g = course.STRIP
-    return drone(variant=P.GL, model_id=101, camera="down", hud=False, columns=g.columns,
+    return drone(variant=P.GL, model_id=101, policy=REAL, camera="down", hud=False, columns=g.columns,
                  rows=g.rows, spacing=g.spacing, first=g.first, truth="truth.jsonl", **kw)
 
 

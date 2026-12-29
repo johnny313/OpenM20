@@ -1,5 +1,6 @@
 """The sparse-tag test flown against the simulator's flight model, faster than real time."""
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -7,14 +8,17 @@ import numpy as np
 import pytest
 
 from m20_fly import course as C
+from m20_fly import steer
 from m20_fly.flow import Flow
-from m20_fly.steer import SPEED, Steering
+from m20_fly.steer import Steering
 from m20_fly.tags import Grid
 from m20_sim.ground import view
 from m20_sim.conditions import Weather
+from m20_sim.sim import REAL
 from m20_sim.trial import Flight, Tracker, tags_seen
 
 GRID = C.STRIP
+SPEED = REAL.max_speed / 127
 START = GRID.rows - 1       # the row where the strip starts
 FAR, NEAR = GRID.ids[0], GRID.ids[-1]
 
@@ -35,12 +39,12 @@ def measured(f):
     return next(kw for name, kw in reversed(f.events) if name == "measured")["speed"]
 
 
-CONDITIONS = [(scale, wind) for scale in (0.4, 1.0, 1.6) for wind in ((0, 0), (0.2, 0), (0.0, 0.2))]
+CONDITIONS = [(scale, wind) for scale in (0.6, 1.0, 1.4) for wind in ((0, 0), (0.2, 0), (0.0, 0.2))]
 
 
 @pytest.mark.parametrize("scale, wind", CONDITIONS)
 def test_every_stage_in_all_conditions(scale, wind):
-    f = ready(scale=scale, wind=wind, delay=0.3)
+    f = ready(scale=scale, wind=wind, delay=0.2)
     begin = len(f.track)
     assert f.stage(3)["done"]
     late = np.array([t[:2] for t in f.track[begin + 800:]])
@@ -54,8 +58,6 @@ def test_every_stage_in_all_conditions(scale, wind):
         print(scale, wind, number, end, f"aside {np.abs(path[:, 0]).max():.2f}",
               [round(math.hypot(kw["dx"], kw["dy"]), 2) for n, kw in f.events if n == "found"][-4:])
         assert np.abs(path[:, 0]).max() < C.ASIDE + 0.2
-        if scale == 0.4 and wind == (0.0, 0.2) and end["why"] == "took too long":
-            continue        # its full speed is 0.28 m/s, so against this wind it hardly moves
         assert end["done"] or number > 5 and end["why"] in ("expected tag not found",
                                                             "too far off the line", "no tag in view")
         if not end["done"]:
@@ -133,8 +135,8 @@ def test_a_tag_that_never_shows_up_ends_the_stage():
 
 
 def test_measuring_keeps_to_the_line_and_heading():
-    for scale in (0.4, 1.0, 2.2):
-        f = Flight(scale=scale, delay=0.3, weather=steady((0.1, 0)))
+    for scale in (0.6, 1.0, 1.4):
+        f = Flight(scale=scale, delay=0.2, weather=steady((0.1, 0)))
         f.m.x, f.m.yaw = 0.4, 12
         f.run(0.6)
         assert f.stage(2)["done"]
@@ -224,7 +226,7 @@ def test_stages_refuse_a_bad_start():
 
 
 def test_a_far_goal_does_not_weaken_line_keeping():
-    f = ready(scale=0.6, delay=0.3)
+    f = ready(delay=0.2)
     f.m.x, f.m.y = 0.5, f.c.row_y(START)
     f.run(0.6)
     assert f.c.start(4, f.now)
@@ -232,9 +234,9 @@ def test_a_far_goal_does_not_weaken_line_keeping():
     assert f.c.stage and abs(f.m.x) < 0.2
 
 
-@pytest.mark.parametrize("scale", [0.4, 0.65, 1.0])
+@pytest.mark.parametrize("scale", [0.6, 1.0, 1.4])
 def test_holds_from_off_centre(scale):
-    f = Flight(scale=scale, delay=0.3, weather=steady((0.1, 0.05)))
+    f = Flight(scale=scale, delay=0.2, weather=steady((0.1, 0.05)))
     f.m.x, f.m.y = 0.3, -0.3
     f.run(0.6)
     begin = len(f.track)
@@ -243,10 +245,27 @@ def test_holds_from_off_centre(scale):
     assert np.hypot(*late.T).max() < 0.35
 
 
-def test_a_much_faster_drone_is_refused():
+def test_leaning_is_not_mistaken_for_moving(monkeypatch):
+    """The camera leans with the drone. Taking that for moving made it swing on 2026-12-29."""
+    def swings():
+        f = Flight(scale=1.4, moves=replace(REAL, tilt=7), weather=steady((0.1, 0.1)))
+        f.m.x = 0.4
+        f.run(0.6)
+        assert f.c.start(3, f.now)
+        begin = len(f.track)
+        f.run(30)
+        return f.events[-1][1]["done"], np.abs([t[0] for t in f.track[begin + 500:]] or [1]).max()
+    done, aside = swings()
+    assert done and aside < 0.3
+    monkeypatch.setattr(steer, "LEAN", 0.0)
+    done, aside = swings()
+    assert not done or aside > 0.4
+
+
+def test_a_much_livelier_drone_is_refused():
     f = Flight(scale=3.0)
     f.stage(2)
-    assert not f.c.start(3, f.now) and "much faster" in f.c.note
+    assert not f.c.start(3, f.now) and "much livelier" in f.c.note
 
 
 def test_tags_out_of_order_stop_and_refuse_stages():

@@ -20,7 +20,7 @@ from m20_sim.protocol import CENTER
 
 from .control import wrap
 from .flow import Flow
-from .steer import SPEED, Steering, measure
+from .steer import Steering, measure
 from .tags import Grid, TagLocator
 from .types import Controls, Frame
 
@@ -35,8 +35,9 @@ NO_TAG_TRACKED = 4.0    # the same while the ground is being tracked. On 2026-12
                         # then typically 0.15 to 0.2 m out in daylight, and at times 0.4 to 0.8 m
 SHARP = 100             # least sharpness to start a stage. Daylight flights of 2026-12-28 had 200 to
 SHARP_OVER = 13         # 1000 (median of this many pictures), the one at dusk 5 to 50
-LEVEL = math.radians(3) # how far from level the drone usually is. On 2026-12-28 two tags in one
-                        # picture showed unrelated tilts, so most of what they showed was noise
+LEVEL = math.radians(1) # how far to believe a tilt seen in a tag. The drone leans more than this, but
+                        # small tags show mostly noise: at 3 degrees, positions of the 2026-12-29 flights
+                        # jumped 4 to 7 times as far. steer.LEAN takes care of the real leaning
 OUT_OF_PLACE = 3        # pictures in which two tags don't match the layout, before we say so
 FRESH = 0.5             # seconds for which a tag counts as in view
 PAGE = 0.14, 0.15, 0.19     # metres a printed page reaches beside, above and below its tag's
@@ -51,15 +52,15 @@ GOOD_FIT = 3.0          # see steer.measure
 # (pitch, seconds). The first two pushes are quick, before wind can carry the drone off the strip.
 PUSHES = ((0, 0.2), (20, 1.2), (0, 0.3), (-20, 1.2), (0, 1), (30, 1.5), (0, 1), (-30, 1.5), (0, 1))
 ENOUGH_PUSHES = 3.2     # seconds: both directions done once
-# How the real drone answers the sticks, from the ground tracking of the whole flight of 2026-12-29:
-# 0.49 m/s at 30 forward and 0.42 sideways. Stage 2 is too short to beat that in wind: it gave 1.06.
-RESPONSE = dict(speed=0.45 / 30, lag=0.4, delay=0.3)
+# How the real drone answers the sticks. Its speed and lag vary between flights, but their ratio, the
+# acceleration, hardly does. In simulation these values held drones of 0.3 to 1.4 m/s at 30 best.
+RESPONSE = dict(speed=0.6 / 30, lag=0.75, delay=0.15)
 LIMIT = 45              # stick units, as the arrow keys use, to have some left against wind
 AHEAD = 0.8             # metres along the line to aim for. The controller shares one top speed between
                         # all directions, so a far goal would leave little for getting back to the line
 GENTLE = 15             # the same in stage 2, beside its pushes
-TOO_FAST = 1.6 * SPEED  # m/s per stick unit, 1.1 m/s at 30: in simulation, faster drones than this
-                        # start to swing. Stage 2 tends to read high, so one refusal may be false
+TOO_LIVELY = 2.0 / 30   # m/s2 per stick unit; the real drone has 0.02 to 0.03. If stage 2 finds more
+                        # than this, it isn't the drone we know. Stage 2 can be wrong, so repeat it
 
 
 @dataclass(frozen=True)
@@ -94,7 +95,7 @@ class Course:
         self._new_steering, self._new_flow = steering, flow
         self._sharpness, self._sharp = sharpness, deque(maxlen=SHARP_OVER)
         self.stage, self.note = None, "press 1 to 7 to start a stage"
-        self._too_fast = False      # stage 2 found a drone much faster than the one we know
+        self._too_lively = False      # stage 2 found a drone much livelier than the one we know
         self.fix, self._fix_seen = None, float("-inf")
         self._seen, self._aside, self._wrong = {}, 0, {}
 
@@ -157,8 +158,8 @@ class Course:
             return "too far to the side"
         if stage.kind == "push":
             return None
-        if self._too_fast:
-            return "stage 2 found the drone much faster than expected. Repeat stage 2, or land"
+        if self._too_lively:
+            return "stage 2 found the drone much livelier than expected. Repeat stage 2, or land"
         if stage.gap and not (abs(f.y - self._ys[0]) < 0.6 and self._allowed(self._seen)):
             return "line up over the start of the strip"
         return None
@@ -176,16 +177,16 @@ class Course:
             self._measure()
 
     def _measure(self):
-        got = measure(self._sent, self._fixes, self._motions)
+        got = measure(self._sent, self._fixes, self._motions, RESPONSE["lag"])
         if got is None:
             self.note += ". Speed not measured"
             return
         speed, lag, delay, drift, misfit = got
         good = misfit < GOOD_FIT
-        self._too_fast = good and speed > TOO_FAST
+        self._too_lively = good and speed / lag > TOO_LIVELY
         self.log("measured", speed=speed, lag=lag, delay=delay, drift=drift, misfit=misfit, usable=good)
         self.note += (f". {speed * 30:.2f} m/s at 30, drift {math.hypot(*drift):.2f} m/s"
-                      f"{': MUCH FASTER THAN EXPECTED, repeat stage 2 or land' if self._too_fast else ''}"
+                      f"{': MUCH LIVELIER THAN EXPECTED, repeat stage 2 or land' if self._too_lively else ''}"
                       f"{'' if good else ' (unsure)'}")
 
     # -- what the camera sees --
@@ -210,6 +211,8 @@ class Course:
         self._sharp.append(self._sharpness(image))
         self._check_layout(seen)
         fix = self.locator.solve(seen, captured)
+        if fix and self.stage and self.stage.kind != "still":
+            fix = self.steering.level_fix(fix)
         if fix:
             self.fix, self._fix_seen = fix, now
             self._aside = self._aside + 1 if abs(fix.x) > ASIDE else 0
@@ -223,6 +226,7 @@ class Course:
         self._track(Frame(image, captured, now), seen)
         nav = fix if len(allowed) == len(seen) else self.locator.solve(allowed, captured)
         if nav:
+            nav = nav if nav is fix else self.steering.level_fix(nav)
             before = self.steering.state(now)
             if before and before.fix_age > FRESH:
                 blind = self.blind.state(now)
@@ -253,6 +257,7 @@ class Course:
                 outlines.append(cv2.perspectiveTransform(page, place)[0])
         motion = self.flow.update(frame, outlines)
         if motion:
+            motion = self.steering.level_motion(motion)
             self._motions.append(motion)
             self._moved = frame.arrived
             self.steering.motion(motion)

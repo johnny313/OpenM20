@@ -16,7 +16,7 @@ import random
 import struct
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from PIL import Image, ImageDraw
 
@@ -49,6 +49,15 @@ class Policy:
     max_speed: float = 3.0          # m/s at full stick
     climb_speed: float = 1.0
     yaw_rate: float = 90.0          # deg/s
+    build_up: float = 0.4           # seconds for the speed over the ground to build up
+    tilt: float = 0.0               # degrees it leans at 30 stick units, camera and all. See REAL
+
+
+TILT_TIME = 0.1                     # seconds to lean over, as measured on 2026-12-29
+
+# How the real drone moved in three flights on 2026-12-28 and 29. Its acceleration is well known, 0.75 m/s2
+# at 30 stick units; its top speed and build-up are not, 0.5 to 1.2 m/s and 0.6 to 1.6 s.
+REAL = Policy(max_speed=0.68 / 30 * 127, build_up=0.9, tilt=4.8)
 
 
 class FlightModel:
@@ -63,6 +72,7 @@ class FlightModel:
         self.yaw_sent = deque()     # (time, stick), waiting for the yaw delay
         self.yaw_stick = P.CENTER   # what the drone acts on now
         self.descent = 0.5
+        self.lean_forward = self.lean_right = 0.0      # radians
         self.x = self.y = self.z = self.vx = self.vy = self.vz = self.yaw = 0.0
         self.mode = "ground"        # ground | takeoff | flying | landing | falling
         self.controls, self.variant = P.Controls(), None
@@ -149,8 +159,13 @@ class FlightModel:
             tx = ty = 0.0
         tx, ty = tx + self.weather.wind[0], ty + self.weather.wind[1]
         k = min(1.0, dt * 2.5)
-        self.vx += (tx - self.vx) * k
-        self.vy += (ty - self.vy) * k
+        slow = min(1.0, dt / p.build_up)
+        self.vx += (tx - self.vx) * slow
+        self.vy += (ty - self.vy) * slow
+        most = math.radians(p.tilt) * 127 / 30 if self.mode == "flying" else 0.0
+        lean = min(1.0, dt / TILT_TIME)
+        self.lean_forward += (ax(c.pitch) * most - self.lean_forward) * lean
+        self.lean_right += (ax(c.roll) * most - self.lean_right) * lean
         if self.mode == "falling":
             self.vz -= 9.81 * dt
         elif self.mode == "takeoff":
@@ -388,7 +403,7 @@ class FakeDrone:
         from m20_fly.tags import Grid
         from .ground import view
         grid = Grid(self.cfg.columns, self.cfg.rows, spacing=self.cfg.spacing, first=self.cfg.first)
-        image = view(m.x, m.y, m.z, math.radians(m.yaw), grid=grid)
+        image = view(m.x, m.y, m.z, math.radians(m.yaw), -m.lean_forward, -m.lean_right, grid=grid)
         if self.cfg.hud and m.mode != "ground" and self.frames % self.cfg.fps == 0:
             print(f"[drone] true position x={m.x:+.2f} y={m.y:+.2f} z={m.z:.2f} "
                   f"heading={m.yaw:.0f}", flush=True)
@@ -646,6 +661,7 @@ def main():
     g.add_argument("--link-loss", choices=["hover", "land", "cut"], default="land")
     g.add_argument("--no-alt-hold", action="store_true", help="TC: manual throttle")
     g.add_argument("--speed-scale", type=float, default=1, help="times the usual roll and pitch speed")
+    g.add_argument("--real", action="store_true", help="lean and pick up speed as the real M20 did")
     g = a.add_argument_group("harder conditions (repeatable with --seed; classic link)")
     g.add_argument("--wind", type=float, default=0, help="m/s, from a random direction")
     g.add_argument("--gusts", type=float, default=0, help="m/s, 1 sigma")
@@ -660,14 +676,15 @@ def main():
     o = a.parse_args()
     if o.camera == "down" and (o.transport, o.variant) != ("classic", P.GL):
         a.error("--camera down needs --transport classic --variant gl")
+    moves = REAL if o.real else Policy()
     cfg = Config(o.transport, o.variant, o.host, o.control_port, o.rtsp_port, model_id=o.model_id, fps=o.fps, quality=o.quality,
                  loss=o.loss, reorder=o.reorder, seed=o.seed, hud=not o.no_hud,
                  camera=o.camera, spacing=o.spacing, columns=o.columns, rows=o.rows, first=o.first, truth=o.truth,
                  conditions=Conditions(o.wind, o.gusts, o.video_delay, o.video_gaps,
                                        o.frame_loss, o.command_loss, o.avoidance,
                                        o.gust_time, o.turning),
-                 policy=Policy(o.link_loss, alt_hold=not o.no_alt_hold,
-                               max_speed=Policy.max_speed * o.speed_scale))
+                 policy=replace(moves, link_loss=o.link_loss, alt_hold=not o.no_alt_hold,
+                                max_speed=moves.max_speed * o.speed_scale))
     where = (f"rtsp://{o.host}:{o.rtsp_port}/webcam, control UDP {o.control_port}" if o.transport == "classic"
              else f"UDP {P.NATIVE_PORT}")
     print(f"[drone] {o.transport}/{o.variant} on {o.host}: {where}", flush=True)

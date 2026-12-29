@@ -657,7 +657,9 @@ From the 2026-12-24 flight, altitude hold on. [P]
 | Picture times | the RTP time stamps are a steady 77 ms apart; pictures arrive up to 0.9 s later, in bunches |
 | Replies | go on every 0.1 s for at least 17 s after our last packet, so they don't show that it hears us (2026-12-27) |
 | Height | responds after about 0.2 s, plus 0.45 s build-up *(est.)* |
-| Roll and pitch | about 0.8 s to peak *(est.)*; 0.2 to 0.5 m/s at 30 stick units, by ground tracking in three flights, and 0.29 m/s in one full stage 2 (2026-12-28). One whole flight, allowing for wind: 0.49 m/s forward and 0.42 sideways at 30, 0.4 s build-up, 0.3 s delay including the video's (2026-12-29) |
+| Roll and pitch | accelerates at about 0.75 m/s2 at 30 stick units, 0.15 s after the stick moves (including the video's delay); top speed at 30 about 0.5 to 1.2 m/s, building up in 0.6 to 1.6 s, uncertain (2026-12-28 and 29) |
+| Leaning | about 4 to 5 degrees at 30 stick units, within 0.1 s, and the camera leans with it: from 3 m up, the ground seems to jump about 0.2 m the wrong way (2026-12-28 and 29) |
+| Remote | its buttons and sticks never show on the Wi-Fi: 3 min of flight with camera tilt, a spin and a flip changed neither the replies nor anything else (2026-12-29) |
 | Drift with centred sticks | wanders 0.27, 0.38 and 0.52 m per axis in 1, 2 and 4 s in light wind; may turn 0.3 deg/s by itself (2026-12-28) |
 | Link loss | macOS dropped the Wi-Fi for about 1 s in three flights, because the network has no internet; the drone closed the video and landed each time (2026-12-28 and 29) |
 | Lens | 973 px focal length, 36° wide (tag test, 2026-12-26; distortion not measured) |

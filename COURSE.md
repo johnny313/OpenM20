@@ -10,7 +10,7 @@ most of them, while all of them count for the safety limits and for judging the 
 | Key | Stage | Tags the steering may use |
 |---|---|---|
 | 1 | Hover, sticks centred, 20 s | none: measures drift |
-| 2 | Short pushes forward and back, 9 s, keeping gently to the line and heading | all: measures speed. Optional: the steering uses the speed from the 2026-12-29 flight |
+| 2 | Short pushes forward and back, 9 s, keeping gently to the line and heading | all: measures speed. Optional: the steering uses the response seen in the flights of 2026-12-28 and 29 |
 | 3 | Hold position over the middle, 20 s | all |
 | 4 | Fly the strip and back | all |
 | 5 | Same | every 1.5 m |
@@ -64,13 +64,14 @@ don't rejoin. That is a precaution, not a proven cure. After a flight, this show
 
 ```bash
 python -m m20_sim.sim --transport classic --variant gl --model-id 101 --camera down \
-    --columns 1 --rows 8 --spacing 0.75 --first 16 --video-delay 0.2 \
-    --speed-scale 0.63 --gusts 0.3 --gust-time 0.5 --turning 0.3 --truth truth.jsonl
+    --columns 1 --rows 8 --spacing 0.75 --first 16 --video-delay 0.1 \
+    --real --gusts 0.35 --gust-time 0.5 --turning 0.3 --truth truth.jsonl
 python -m m20_fly.cli course        # in a second terminal
 ```
 
-The last options but one are the real drone's stick response and wander in light wind, as measured on
-2026-12-28. `python scripts/stage_trials.py` flies every stage many times in them and says how often each finishes.
+`--real` makes it lean and pick up speed as the real drone did, and the options after it give light wind.
+The camera leans with the drone, which at 3 m looks like jumping 0.2 m the wrong way; the steering corrects
+for that. With steering that didn't, the simulator failed most stages, as the real flight of 2026-12-29 12:32 did. `python scripts/stage_trials.py` flies every stage many times in them and says how often each finishes.
 
 Afterwards move `truth.jsonl`, the simulator's true position, into the new folder in `runs/`.
 
@@ -103,7 +104,7 @@ straight down. One person flies and one watches.
    code would steer the wrong way.
 3. Stages 1 to 7 in order. Line up again after 1 and 2. Stages 5 to 7 start over tag 23,
    where stage 4 ends. Go on only if the last stage looked controlled, and repeat stage 2
-   or land if it says the drone is much faster than expected.
+   or land if it says the drone is much livelier than expected.
 4. **Land by 3 minutes**, whatever is left, until we know why the drone fell on 2026-12-28, 232 s after
    take off, with the sticks centred and the link working.
 
@@ -114,7 +115,7 @@ Fill in `notes.md` in the run's folder and **back the folder up the same day**; 
 
 | Event | What |
 |---|---|
-| `fix` | position from all tags, one picture at a time. The picture arrived `age` seconds before `time` |
+| `fix` | position from all tags, one picture at a time, corrected for leaning while stages 2 to 7 run. The picture arrived `age` seconds before `time` |
 | `nav` | what the steering believed, its target and its sticks |
 | `found` | how far off it was when a tag reappeared, and after how long. `blind_dx`, `blind_dy`: the same without ground tracking |
 | `measured` | speed, lag, delay and drift from stage 2 |

@@ -5,6 +5,7 @@ Everything here works in the time of the video: the drone is where the newest pi
 it. The delay between the sticks and what the video shows is measured together with the speed.
 """
 import math
+from collections import deque
 from dataclasses import replace
 
 import numpy as np
@@ -18,9 +19,15 @@ SPEED = 3 / 127         # m/s per stick unit; the simulator's, invented. `measur
 LAG = 0.4               # seconds for the speed to build up
 DELAY = 0.0             # seconds before the video shows any answer to the sticks
 YAW_LIMIT = 30          # stick units
-GAINS = dict(position_gain=0.8, velocity_gain=3.2)   # firmer than control.toml: in simulated light
-                        # wind (scripts/stage_trials.py) it left the line a third to a half as often
+GAINS = dict(position_gain=0.6, velocity_gain=2.4)      # a little firmer than control.toml
+SLEW = 6                # stick units per update. Each jump of the sticks makes the drone lean, and if that
+                        # shows 0.05 s earlier or later than expected, it looks like moving. In simulated
+                        # calm air, this and softer gains cut the wobble from up to 0.4 m to about 0.15 m
 STEP = 0.02
+LEAN = 0.0024           # radians the drone leans per stick unit: 4.1 degrees at 30. The camera leans too, so
+                        # 3 m up everything seems to jump 0.2 m the wrong way. Seen in every stretch of three
+                        # flights on 2026-12-28 and 29; the drone's acceleration implies the same
+LEAN_TIME = 0.1         # seconds to lean over
 LEAST_NOISE = 0.03      # metres, the least error a fix is given when measuring
 TRACK_NOISE = 0.01      # metres, the error of ground tracking from one picture to the next
 
@@ -39,10 +46,31 @@ class Steering:
         axis = lambda a: replace(a, gain=speed, tau=lag, delay=delay, limit=limit)
         c = replace(c, **GAINS, roll=axis(c.roll), pitch=axis(c.pitch),
                     yaw=replace(c.yaw, delay=max(c.yaw.delay, delay), limit=min(limit, YAW_LIMIT)))
-        self.estimator, self.controller = Estimator(c), Controller(c)
+        self.estimator, self.controller = Estimator(c), Controller(c, SLEW)
+        self._delay, self._leans = delay, deque(maxlen=1000)    # (time, stick, lean by then)
 
     def sent(self, controls, now):
         self.estimator.sent(now, controls)
+        stick = np.array([controls.pitch - CENTER, controls.roll - CENTER], float)
+        self._leans.append((now, stick, self._lean(now)))
+
+    def _lean(self, time):
+        """How far the sticks had made it lean (forward, right), in stick units."""
+        for began, stick, lean in reversed(self._leans):
+            if began <= time:
+                return stick + (lean - stick) * math.exp((began - time) / LEAN_TIME)
+        return np.zeros(2)
+
+    def level_fix(self, fix):
+        """The fix without the error from leaning."""
+        x, y = to_ground(*(self._lean(fix.time - self._delay) * LEAN * fix.z), fix.heading)
+        return replace(fix, x=fix.x + float(x), y=fix.y + float(y))
+
+    def level_motion(self, motion):
+        """The motion without the part that is only leaning."""
+        forward, right = (self._lean(motion.end - self._delay)
+                          - self._lean(motion.start - self._delay)) * LEAN
+        return replace(motion, forward=motion.forward + float(forward), right=motion.right + float(right))
 
     def motion(self, motion):
         self.estimator.add_motion(motion)
@@ -61,11 +89,11 @@ class Steering:
         return replace(c, throttle=CENTER)
 
 
-def measure(sent, fixes, motions=()):
+def measure(sent, fixes, motions=(), expected=LAG):
     """Fit how the drone answered the sticks, from [(time, Controls)], [PoseFix] and [Motion].
 
     Returns (m/s per stick unit, lag, delay, steady drift (x, y), misfit), or None. The
-    delay includes the video's. The misfit is 1 when the fixes are as good as they claim.
+    delay includes the video's. `expected` is the likely lag. The misfit is 1 when the fixes are as good as they claim.
     """
     if len(sent) < 2 or len(fixes) < 10:
         return None
@@ -80,7 +108,7 @@ def measure(sent, fixes, motions=()):
     push = np.stack(to_ground(forward, right, heading))
     if not np.abs(push).any():
         return None
-    lags = np.arange(0.1, 1.25, 0.05)
+    lags = np.arange(0.1, 1.65, 0.05)
     speed, moved = np.zeros((2, len(lags))), np.zeros((2, len(lags)))
     trail = np.zeros((2, len(lags), len(times)))
     for i in range(len(times)):
@@ -111,7 +139,7 @@ def measure(sent, fixes, motions=()):
             miss = ((table @ fit - place) * trust) ** 2
             total, fixes_miss = miss.sum(), miss[:2 * len(seen)].mean()
             # Short pushes hardly tell lag from speed, so lean towards the lag we expect.
-            cost = total + ((lag - LAG) / 0.15) ** 2
+            cost = total + ((lag - expected) / 0.3) ** 2
             if best is None or cost < best[0]:
                 best = cost, (float(fit[0]), float(lag), float(delay),
                               (float(fit[1]), float(fit[2])), math.sqrt(fixes_miss))

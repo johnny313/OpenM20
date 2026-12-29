@@ -71,10 +71,12 @@ def wrap(angle):
 
 
 class Controller:
-    """Call update() at about 20 Hz and send the result. reset() after anyone else steered."""
+    """Call update() at about 20 Hz and send the result. reset() after anyone else steered.
 
-    def __init__(self, config=None):
-        self.config = config or Config.load()
+    With `slew`, roll and pitch change by at most so many stick units per update."""
+
+    def __init__(self, config=None, slew=None):
+        self.config, self.slew = config or Config.load(), slew
         axes = [getattr(self.config, a) for a in AXES]
         # Long enough for the prediction, and for turn speed to forget where it started.
         self._keep = max(a.delay for a in axes) + 6 * self.config.yaw.tau
@@ -117,6 +119,12 @@ class Controller:
         fast = max(1.0, math.hypot(*want.values()) / c.speed)
         for axis in error:
             units[axis] = self._stick(axis, speed[axis], want[axis] / fast - air[axis], c.velocity_gain)
+
+        if self.slew:       # both together, to keep the direction of the change
+            old = self._sent[-1][1] if self._sent else dict.fromkeys(AXES, 0)
+            change = {axis: units[axis] - old[axis] for axis in ("roll", "pitch")}
+            share = min(1.0, self.slew / (math.hypot(*change.values()) or 1))
+            units.update({axis: round(old[axis] + share * d) for axis, d in change.items()})
 
         self._sent.append((now, units))
         return Controls(**{axis: CENTER + u for axis, u in units.items()})

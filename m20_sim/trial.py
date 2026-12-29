@@ -1,9 +1,10 @@
 """Course stages flown against the flight model, without video or network, faster than real time.
 
-Used by tests/test_course.py and scripts/stage_trials.py. The camera always looks straight down
-here and every tag inside the picture is read, unless the weather loses the whole picture.
+Used by tests/test_course.py and scripts/stage_trials.py. The camera leans with the drone,
+and every tag inside the picture is read, unless the weather loses the whole picture.
 """
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -13,27 +14,34 @@ from m20_fly.tags import EDGE
 from m20_fly.types import Controls
 
 from . import protocol as P
-from .sim import FlightModel, Policy
+from .sim import REAL, FlightModel
 
 GRID = C.STRIP
+CORNERS = 0.3           # pixels, 1 sigma, the usual error of a tag's corners
+BAD_CORNERS = 0.15, 1.5 # in this share of pictures it is this instead. Together these give about the jumps
+                        # between positions that the flight of 2026-12-29 12:32 had
 
 
 def tags_seen(m, rng, locator):
-    """{ID: corners} the camera would see, with the corner error measured on real footage."""
+    """{ID: corners} the camera would see, with errors like those in real flights."""
     camera, r = locator.camera, math.radians(m.yaw)
     s, c = math.sin(r), math.cos(r)
-    turn = np.array([[c, -s, 0], [-s, -c, 0], [0, 0, -1.0]])
-    out = {}
+    flat = np.array([[c, -s, 0], [-s, -c, 0], [0, 0, -1.0]])
+    cp, sp = math.cos(-m.lean_forward), math.sin(-m.lean_forward)       # as in ground.view
+    cr, sr = math.cos(-m.lean_right), math.sin(-m.lean_right)
+    turn = (np.array([[cr, 0, -sr], [0, 1, 0], [sr, 0, cr]])
+            @ np.array([[1, 0, 0], [0, cp, sp], [0, -sp, cp]]) @ flat)
+    out, noise = {}, BAD_CORNERS[1] if rng.random() < BAD_CORNERS[0] else CORNERS
     for tag in GRID.ids:
         p = (camera.matrix @ turn @ (GRID.corners(tag) - (m.x, m.y, m.z)).T).T
         p = p[:, :2] / p[:, 2:]
         if (p >= EDGE).all() and (p <= (camera.width - 1 - EDGE, camera.height - 1 - EDGE)).all():
-            out[tag] = p + rng.normal(0, 0.3, p.shape)
+            out[tag] = p + rng.normal(0, noise, p.shape)
     return out
 
 
 class Tracker:
-    """Ground tracking without pictures, so that tests are quick: true motion plus noise."""
+    """Ground tracking without pictures, so that tests are quick: how the view moves, plus noise."""
     NOISE = 0.0025          # metres per metre of height, from picture to picture
 
     def __init__(self):
@@ -54,8 +62,9 @@ class Tracker:
 class Flight:
     """The simulated drone, 3 m up, with a Course flying it."""
 
-    def __init__(self, scale=1.0, delay=0.0, y=0.0, seed=1, weather=None, flow=Tracker, **parts):
-        self.m = FlightModel(Policy(max_speed=3 * scale), True, weather)
+    def __init__(self, scale=1.0, delay=0.15, y=0.0, seed=1, weather=None, flow=Tracker,
+                 moves=REAL, **parts):
+        self.m = FlightModel(replace(moves, max_speed=moves.max_speed * scale), True, weather)
         self.m.mode, self.m.z, self.m.y = "flying", 3.0, y
         self.now, self.delay, self.rng = 100.0, delay, np.random.default_rng(seed)
         self.events, self.pictures, self.track = [], [], []
@@ -87,7 +96,11 @@ class Flight:
             self.track.append((self.m.x, self.m.y, self.c.stage))
 
     def picture(self):
-        return self.m.x, self.m.y, self.m.z, self.m.yaw
+        """What Tracker needs: the place the camera looks at, height and heading."""
+        m, r = self.m, math.radians(self.m.yaw)
+        forward, right = -m.z * math.tan(m.lean_forward), -m.z * math.tan(m.lean_right)
+        return (m.x + forward * math.sin(r) + right * math.cos(r),
+                m.y + forward * math.cos(r) - right * math.sin(r), m.z, m.yaw)
 
     def stage(self, number, seconds=200):
         assert self.c.start(number, self.now), self.c.note

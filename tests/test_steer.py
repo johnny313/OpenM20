@@ -143,3 +143,19 @@ def test_measure_needs_a_push():
     sent = [(i / 20, Controls()) for i in range(100)]
     assert S.measure(sent, [fix(i / 12) for i in range(60)]) is None
     assert S.measure([], []) is None
+
+
+@pytest.mark.parametrize("heading", [0.0, 1.0, -2.0])
+def test_removes_the_error_from_leaning(heading):
+    p = S.Steering(delay=0.15)
+    p.sent(Controls(), 0.0)
+    p.sent(Controls(pitch=158, roll=108), 1.0)          # forward and left
+    lean = 30 * S.LEAN * 3, -20 * S.LEAN * 3            # metres at 3 m
+    s, c = math.sin(heading), math.cos(heading)
+    seen = -(lean[0] * s + lean[1] * c), -(lean[0] * c - lean[1] * s)       # where it seems to be
+    level = p.level_fix(fix(2.0, *seen, heading))
+    assert (level.x, level.y) == pytest.approx((0, 0), abs=0.005)
+    early = p.level_fix(fix(1.1, 0.5, 0.5, heading))    # the video doesn't show the push yet
+    assert (early.x, early.y) == (0.5, 0.5)
+    jump = p.level_motion(Motion(1.1, 2.0, -lean[1] / 3, -lean[0] / 3, 0.0, 0.0))
+    assert (jump.forward, jump.right) == pytest.approx((0, 0), abs=0.002)

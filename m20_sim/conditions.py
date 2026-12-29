@@ -1,7 +1,7 @@
 """Things that make flying harder, each switched on alone and repeatable with a seed.
 
-The video gaps are real: they come from the 2026-12-24 flight. LIGHT_WIND is fitted to two flights
-of 2026-12-28. The rest is INVENTED.
+The video gaps are real: they come from the 2026-12-24 flight. LIGHT_WIND is fitted to flights
+of 2026-12-28 and 29. The rest is INVENTED.
 """
 import json
 import math
@@ -29,8 +29,9 @@ class Conditions:
 
 # How far the real drone wandered in 0.5 to 4 s with the sticks centred, from ground tracking at an
 # assumed 2.8 m. Beyond 4 s it wandered less than this, but there are few such stretches.
-# It turned 0.3 deg/s in one flight and hardly at all in the other.
-LIGHT_WIND = Conditions(gusts=0.3, gust_time=0.5, turning=0.3)
+# It turned 0.3 deg/s in one flight and hardly at all in the other. Gusts of 0.3 explain the ground tracking
+# and 0.35 this wandering; with 0.45, stages failed most like the real ones of 2026-12-29 12:32.
+LIGHT_WIND = Conditions(gusts=0.35, gust_time=0.5, turning=0.3)
 
 
 class Weather:

@@ -10,14 +10,14 @@ from m20_fly.video import Video
 from m20_sim import protocol as P
 from m20_sim.conditions import LIGHT_WIND, Conditions, Weather
 from m20_sim.score import score
-from m20_sim.sim import FlightModel
+from m20_sim.sim import REAL, FlightModel
 
 DT = 0.01
 
 
-def fly(conditions, seed=1, seconds=30, controls=P.Controls()):
+def fly(conditions, seed=1, seconds=30, controls=P.Controls(), policy=None):
     w = Weather(conditions, seed)
-    m = FlightModel(measured=True, weather=w)
+    m = FlightModel(policy, measured=True, weather=w)
     m.mode, m.z, log = "flying", 3.0, []
     for i in range(round(seconds / DT)):
         if i % 5 == 0 and not w.loses_command():
@@ -104,7 +104,7 @@ def test_score():
 
 def test_light_wind_wanders_as_far_as_the_real_drone():
     """Metres per axis after 1, 2 and 4 s with the sticks centred, measured on 2026-12-28."""
-    log = np.array([row[:2] for seed in (1, 2) for row in fly(LIGHT_WIND, seed, 300)[1]]).reshape(2, -1, 2)
+    log = np.array([row[:2] for seed in (1, 2) for row in fly(LIGHT_WIND, seed, 300, policy=REAL)[1]]).reshape(2, -1, 2)
     for seconds, real in ((1, 0.27), (2, 0.38), (4, 0.52)):
         n = round(seconds / DT)
         assert np.sqrt(np.mean((log[:, n:] - log[:, :-n]) ** 2)) == pytest.approx(real, rel=0.3)

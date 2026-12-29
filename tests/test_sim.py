@@ -1,5 +1,6 @@
 """The simulator's classic GL mode against values measured from the real M20."""
 import json
+import math
 import socket
 import statistics
 import time
@@ -95,3 +96,14 @@ def test_truth_file_and_grid_shape(drone, tmp_path):
     assert truth["time"] == pytest.approx(time.time(), abs=0.3) and truth["mode"] == "flying"
     assert (fix.x, fix.y, fix.z) == pytest.approx((truth["x"], truth["y"], truth["z"]), abs=0.05)
     assert fix.heading == pytest.approx(truth["heading"], abs=0.02)
+
+
+def test_the_real_drone_leans_as_it_accelerates():
+    from m20_sim.sim import REAL
+    m = FlightModel(REAL)
+    m.mode, m.z = "flying", 3.0
+    for i in range(100):
+        m.command(P.GL, P.Controls(pitch=158), i / 100)
+        m.step(0.01, i / 100)
+    assert m.lean_forward == pytest.approx(math.radians(REAL.tilt), rel=0.01) and m.lean_right == 0
+    assert 0.3 < m.vy < 0.68
