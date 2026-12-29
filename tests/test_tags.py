@@ -153,6 +153,34 @@ def test_reads_real_tags_washed_out_by_the_sun(path):
     assert list(locator.detect(image)) == [int(path.stem.split("tag")[1])]
 
 
+STONES = Path(__file__).parent / "fixtures/stones"
+
+
+@pytest.mark.parametrize("path", sorted(STONES.glob("*-tag*.jpg")), ids=lambda p: p.stem)
+def test_reads_real_tags_touched_by_stones(path):
+    image, locator = cv2.imread(str(path)), TagLocator(Grid(1, 8, first=16), level=math.radians(3))
+    grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    assert not locator._look(grey) and not locator._look(cv2.erode(grey, tags.DARKEN))
+    seen = locator.detect_all(image)
+    assert list(seen) == [int(path.stem.split("tag")[1])]
+    assert 2.2 < locator.solve(seen, 0).z < 3.2         # as in the pictures around it
+
+
+@pytest.mark.parametrize("path", sorted(STONES.glob("*-none.jpg")), ids=lambda p: p.stem)
+def test_finds_no_tag_where_there_is_none(path):
+    assert TagLocator().detect_all(cv2.imread(str(path))) == {}
+
+
+def test_a_page_seen_alone_gives_the_same_corners():
+    locator, off = TagLocator(), []
+    for i in range(12):
+        image = degrade(view(0.05 * i - 0.3, 0.02 * i, 3, 0.1 * i), np.random.default_rng(i), 0.6)
+        grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        usual, alone = locator._look(grey), locator._look_at_pages(grey)
+        off += [np.abs(alone[k] - usual[k]).max() for k in alone.keys() & usual.keys()]
+    assert len(off) > 10 and np.median(off) < 0.5 and max(off) < 3
+
+
 def test_glare_correction_keeps_the_height():
     """White spread by about a pixel on every side of the black, as in the sun."""
     locator, off = TagLocator(), []

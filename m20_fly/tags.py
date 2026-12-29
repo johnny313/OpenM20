@@ -26,6 +26,12 @@ BLUR_SHRINK = 1.13      # pixels by which the blur-tolerant search makes a tag t
 GLARE_SHRINK = 1.5
 PAPER = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}      # mm
 DARKEN = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+# To cut away stones that hold a page down and touch its tag. Tuned on run 2026-12-28-140913.
+PAPER_WHITE = 205       # grey level; sunlit paper is brighter, concrete darker
+PAGE_AREA = 2500, 20000     # pixels: a page seen from 2 to 4 m, with room to spare
+MOST_PAGES = 4          # in one picture, so that a bright scene can't take long
+FILL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))       # closes the tag's black lines
+TRIMS = [cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (n, n)) for n in (3, 7, 11)]
 
 
 @dataclass(frozen=True)
@@ -95,10 +101,31 @@ class TagLocator:
         return {i: c for i, c in self.detect_all(image).items() if i in self.grid.ids}
 
     def detect_all(self, image):
-        """Like detect(), for any 36h11 tag. If there is none, look again with glare reduced."""
+        """Like detect(), for any 36h11 tag. If there is none, look again with glare reduced,
+        and then with everything around each page removed."""
         grey = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        return self._look(grey) or {i: _grow(c, GLARE_SHRINK / 2)
-                                    for i, c in self._look(cv2.erode(grey, DARKEN)).items()}
+        return (self._look(grey) or {i: _grow(c, GLARE_SHRINK / 2)
+                                     for i, c in self._look(cv2.erode(grey, DARKEN)).items()}
+                or self._look_at_pages(grey))
+
+    def _look_at_pages(self, grey):
+        """Find tags touched by something dark, such as a stone, which hides their outline.
+
+        Paints all but the page white, and then also more and more of the page's edge."""
+        white = cv2.threshold(grey, PAPER_WHITE, 255, cv2.THRESH_BINARY)[1]
+        white = cv2.morphologyEx(cv2.morphologyEx(white, cv2.MORPH_OPEN, DARKEN), cv2.MORPH_CLOSE, FILL)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(white)
+        out, areas = {}, stats[:, cv2.CC_STAT_AREA]
+        pages = [i for i in range(1, count) if PAGE_AREA[0] < areas[i] < PAGE_AREA[1]]
+        for i in pages[:MOST_PAGES]:
+            page = np.zeros_like(grey)
+            cv2.fillConvexPoly(page, cv2.convexHull(cv2.findNonZero((labels == i).astype(np.uint8))), 255)
+            for trim in TRIMS:
+                alone = np.where(cv2.erode(page, trim) > 0, grey, np.uint8(255))
+                if found := self._look(alone):
+                    out |= found
+                    break
+        return out
 
     def _look(self, grey):
         # This refinement puts the middle of the first pixel at 0.5; the rest of OpenCV, at 0.
