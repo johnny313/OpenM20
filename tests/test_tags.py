@@ -243,3 +243,14 @@ def test_tags_in_the_wrong_order_are_noticed():
     assert locator.misplaced({a: seen[b], b: seen[a]}) == {(a, b): True}        # swapped
     assert locator.misplaced({16: seen[a], 20: seen[b]}) == {(16, 20): True}    # as on 2026-12-28
     assert locator.misplaced({a: seen[a]}) == {}
+
+
+@pytest.mark.parametrize("level", [None, math.radians(1)])
+def test_an_exactly_square_tag_does_not_crash(level):
+    """OpenCV's solver gives NaN for these corners. The picture is skipped."""
+    left, top, right, bottom = 316, 48, 571, 303
+    square = np.float32([(left, top), (right, top), (right, bottom), (left, bottom)])
+    strip = Grid(columns=1, rows=8, first=16)
+    assert TagLocator(strip, level=level).solve({18: square}, 0.0) is None
+    square[0] += 0.1                # hardly less square, and fine
+    assert TagLocator(strip, level=level).solve({18: square}, 0.0).z == pytest.approx(0.65, abs=0.02)

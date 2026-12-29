@@ -161,6 +161,8 @@ class TagLocator:
                                                       flags=cv2.SOLVEPNP_IPPE)
         best = None
         for turn, shift in zip(turns, shifts) if found else ():
+            if not (np.isfinite(turn).all() and np.isfinite(shift).all()):
+                continue            # OpenCV sometimes gives NaN for a tag that looks exactly square
             turn, shift = cv2.solvePnPRefineLM(ground, pixels, *lens, turn, shift)
             if self.level:
                 turn, shift = self._flatten(ground, pixels, lens, turn, shift)
