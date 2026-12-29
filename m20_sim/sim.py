@@ -4,8 +4,8 @@
 
 PROTOCOL behaviour follows REFERENCE.md. On the classic link with GL frames, the
 type of the tested M20, these also follow a real flight (`Measured`): replies, video
-format, take off, landing and yaw. Everything in `Policy`, and all other movement,
-is INVENTED.
+format, take off, landing and yaw. `REAL` (--real) leans and picks up speed as the real
+drone did on 2026-12-28 and 29. The defaults in `Policy`, and all other movement, are INVENTED.
 """
 import argparse
 import asyncio

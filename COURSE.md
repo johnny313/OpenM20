@@ -79,7 +79,7 @@ python -m m20_fly.cli course        # in a second terminal
 
 `--real` makes it lean and pick up speed as the real drone did, and the options after it give light wind.
 The camera leans with the drone, which at 3 m looks like jumping 0.2 m the wrong way; the steering corrects
-for that. With steering that didn't, the simulator failed most stages, as the real flight of 2026-12-29 12:32 did. `python scripts/stage_trials.py` flies every stage many times in them and says how often each finishes.
+for that. With steering that didn't, the simulator failed most stages, as the real flight of 2026-12-29 12:32 did. `python scripts/stage_trials.py` flies every stage many times, in gusts of 0.45 and 0.6 m/s, and says how often each finishes and how far out the position was while tags were hidden. Add `--check runs/<time>` to compare it with a real flight.
 
 Afterwards move `truth.jsonl`, the simulator's true position, into the new folder in `runs/`.
 

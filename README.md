@@ -36,8 +36,12 @@ With `--transport classic --variant gl`, these copy a [real flight](captures/202
 the drone's replies, the video format and frame rate, take off and landing times, and
 how it turns.
 
-Everything else is invented, including roll, pitch and climb speeds and what happens
-when the link drops (`--link-loss`). Don't tune anything to these.
+With `--real`, it also leans and picks up speed as the real drone did on 2026-12-28 and 29. Its top speed
+is still uncertain. Without `--real`, roll and pitch are invented, and much livelier than the real drone's.
+
+Everything else is invented, including the climb speed and how long a link drop must last before the drone
+lands (`--link-loss`). Don't tune anything to these. For how well the simulator matches the real flights, see
+[`results/2026-12-29-review.md`](results/2026-12-29-review.md).
 
 ### Using it with the KY UFO app
 

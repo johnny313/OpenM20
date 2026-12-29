@@ -618,7 +618,7 @@ Not yet measured on a real M20:
 - [ ] Video delay
 - [ ] Meaning of reply bytes 2 to 5 (`31 46 31 46`)
 - [x] Real turn rate, take off and landing times (section 13)
-- [ ] Real speed in m/s, wind limits, obstacle avoidance
+- [ ] Real top speed: only roughly known (section 13). Wind limits, obstacle avoidance
 - [ ] Whether flip or light work when their GL bits are set
 - [ ] Whether it has a second camera, and what `06` and `09` do
 - [ ] Meaning of reply byte 0 = `66` beyond photo and record

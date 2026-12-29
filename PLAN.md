@@ -29,11 +29,11 @@ From `captures/2026-12-24-flysky/` unless noted. Unmarked values are solid; *(es
 - **Replies:** always the same 11 bytes, about every 0.1 s, with gaps up to 2 s. They go on for at least 17 s after our last packet, so they don't prove that the drone hears us.
 - **Take off / land:** the same bit toggles. Motors react in 0.3-0.5 s, lift-off at 1.2-1.4 s, landing takes about 3.5-4 s.
 - **Yaw:** about 1.05 deg/s per stick unit, 0.1 s delay plus 0.2-0.3 s to build up.
-- **Height:** responds after about 0.2 s plus 0.45 s to build up *(est.)*. **Roll/pitch:** about 0.8 s to peak *(est.)*. Speeds in m/s are unknown.
+- **Height:** responds after about 0.2 s plus 0.45 s to build up *(est.)*. **Roll/pitch:** accelerates at about 0.75 m/s² at 30 stick units, leaning 4-5°, which tilts the camera too. Top speed at 30 is 0.5-1.2 m/s, uncertain (flights of 2026-12-28 and 29).
 - **Video:** RTP/JPEG type 65 over UDP, 640x352, 13 fps sent, about 11 fps received complete. Six gaps over 2 s in 14 min, the longest 9.8 s.
 - **Lens:** 973 px focal length, 36° wide, from the 2026-12-26 tag test (the 12 ft recording left out). From 3 m up it sees about 2.0 x 1.1 m of ground.
 - **Battery:** about 10 min in the air *(est.)*.
-- **Link drop:** the drone lands itself. How long a gap triggers it is unknown.
+- **Link drop:** the drone lands itself. About 1 s without Wi-Fi was enough three times; the shortest gap that does it is unknown.
 - **Unknown:** emergency stop in flight, obstacle avoidance, wind limits.
 
 ## Shared contracts (phase 1.0)
